@@ -255,13 +255,7 @@ Function .onInit
     ${EndIf}
   ${EndIf}
   Call ValidateInstallDirectory
-  ClearErrors
-  ReadRegDWORD $0 HKCU "${UNINSTALL_KEY}" "CreateDesktopShortcut"
-  ${IfNot} ${Errors}
-    ${If} $0 == 0
-      SectionSetFlags ${SEC_DESKTOP} 0
-    ${EndIf}
-  ${EndIf}
+  Call ConfigureDesktopComponent
   Call ConfigureStreamDeckComponent
 FunctionEnd
 
@@ -327,6 +321,16 @@ Section /o "Plugin Stream Deck (facultatif)" SEC_STREAMDECK
   DetailPrint "Plugin Temhalo : le paquet sera ouvert dans Stream Deck après installation."
 SectionEnd
 
+Function ConfigureDesktopComponent
+  ClearErrors
+  ReadRegDWORD $0 HKCU "${UNINSTALL_KEY}" "CreateDesktopShortcut"
+  ${IfNot} ${Errors}
+    ${If} $0 == 0
+      SectionSetFlags ${SEC_DESKTOP} 0
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
 Function ConfigureStreamDeckComponent
   StrCpy $StreamDeckAvailable 0
   !ifdef TEST_ROOT
@@ -382,9 +386,6 @@ Function ConfigureStreamDeckComponent
 FunctionEnd
 
 Function .onInstSuccess
-  SectionGetFlags ${SEC_DESKTOP} $0
-  IntOp $0 $0 & ${SF_SELECTED}
-  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "CreateDesktopShortcut" $0
   ; Silent installations never open another application or alter this choice.
   !ifdef TEST_ROOT
     ${If} $TestStreamDeckUi == "1"
@@ -398,6 +399,9 @@ Function .onInstSuccess
     !endif
     Return
   streamdeck_interactive:
+    SectionGetFlags ${SEC_DESKTOP} $0
+    IntOp $0 $0 & ${SF_SELECTED}
+    WriteRegDWORD HKCU "${UNINSTALL_KEY}" "CreateDesktopShortcut" $0
     ${If} $StreamDeckAvailable != 1
       !ifdef TEST_ROOT
         WriteINIStr "${TEST_ROOT}\streamdeck-test.ini" "Handoff" "Status" "unavailable"

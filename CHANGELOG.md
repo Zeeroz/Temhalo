@@ -1,6 +1,8 @@
 # Historique
 
-## 0.7.0-preview.13
+## 0.7.0-preview.14
+
+La 0.7.0-preview.13 n'a pas été publiée : la compilation NSIS a échoué sur une référence anticipée à `${SEC_DESKTOP}` avant la section. Cette version la remplace.
 
 - Suppression complète de la dépendance `Microsoft.AspNetCore.App` (~90 DLL) dans l’application Windows : le retour OAuth local utilise désormais un listener TCP loopback léger (IPv4 et IPv6 pour `localhost`), allégeant nettement l’installeur et le ZIP portable.
 - Fiabilité et performances du moteur média (`Temhalo.Core`) : séparation des signaux d’attente sur la file SPSC (suppression des réveils continus sur chaque tag entrant), correction d’un crash lors d’un `Seek` après éviction RAM en relecture, synchronisation des resets multistream et suppression de la ré-émission redondante des en-têtes AVC/AAC sur les images clés de même génération.
