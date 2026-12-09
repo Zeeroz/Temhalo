@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace Temhalo.Infrastructure.Windows.Settings;
 
 /// <summary>Whole-document DPAPI CurrentUser protection; plaintext never goes through a disk file.</summary>
-public sealed class DpapiSettingsStore
+public sealed class DpapiSettingsStore : IDisposable
 {
     private static readonly byte[] Magic = "TMH1"u8.ToArray();
     private static readonly byte[] Entropy = SHA256.HashData(Encoding.UTF8.GetBytes("Temhalo/settings/v1"));
@@ -14,6 +14,22 @@ public sealed class DpapiSettingsStore
 
     public DpapiSettingsStore(string? directory = null) => FilePath = Path.Combine(directory ??
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temhalo"), "settings.dpapi");
+
+    public void Dispose() => _gate.Dispose();
+
+    private Mutex AcquireProcessLock()
+    {
+        string key = "Local\\Temhalo.Settings." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(FilePath).ToLowerInvariant())))[..32];
+        var mutex = new Mutex(false, key);
+        try
+        {
+            if (!mutex.WaitOne(TimeSpan.FromSeconds(10)))
+                throw new IOException("Le fichier de réglages est verrouillé par une autre instance de Temhalo.");
+        }
+        catch (AbandonedMutexException) { /* Previous process crashed while holding lock; atomic move protects the file. */ }
+        catch { mutex.Dispose(); throw; }
+        return mutex;
+    }
 
     public async Task<AppSettings> LoadAsync(CancellationToken cancellationToken = default)
     {
@@ -57,8 +73,11 @@ public sealed class DpapiSettingsStore
                 file.Flush(flushToDisk: true);
             }
             cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temporary, FilePath, overwrite: true);
-            temporary = null;
+            using (var processLock = AcquireProcessLock())
+            {
+                try { File.Move(temporary, FilePath, overwrite: true); temporary = null; }
+                finally { processLock.ReleaseMutex(); }
+            }
         }
         catch (CryptographicException)
         { throw new SettingsStoreException("Windows n'a pas pu chiffrer la configuration. Aucun secret n'a été enregistré en clair."); }
@@ -66,6 +85,8 @@ public sealed class DpapiSettingsStore
         {
             if (clear is not null) CryptographicOperations.ZeroMemory(clear);
             try { if (temporary is not null) File.Delete(temporary); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
             finally { _gate.Release(); }
         }
     }

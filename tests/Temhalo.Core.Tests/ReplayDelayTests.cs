@@ -235,6 +235,47 @@ public sealed class ReplayDelayTests
         Assert.Equal(0, test.Engine.Snapshot.BufferBytes);
     }
 
+    [Fact]
+    public async Task CancelDuringReplayResetsBufferedTagsAndReleasesBudget()
+    {
+        var test = new Harness();
+        for (int i = 0; i <= 10; i++) await test.Feed(i);
+        test.Control.SetTarget(8);
+        await FixedDelayTests.UntilAsync(() => test.Engine.Snapshot.Control.CompletedReplays == 1);
+        Assert.True(test.Engine.Snapshot.BufferedTags > 0);
+        await test.DisposeAsync();
+        Assert.Equal(0, test.Engine.Snapshot.BufferedTags);
+        Assert.Equal(0, test.Engine.Snapshot.BufferBytes);
+    }
+
+    [Fact]
+    public async Task SeekDuringReplayUnderMemoryPressureDoesNotThrowOutOfRange()
+    {
+        await using var test = new Harness(new() { TagCapacity = 64, MaximumBufferBytes = 1024 * 1024 });
+        for (int i = 0; i < 6; i++)
+        {
+            test.Clock.AdvanceTo(i * 1000L);
+            byte[] frame = new byte[120_000]; frame[0] = 0x17; frame[1] = 1;
+            int size = frame.Length - 9;
+            frame[5] = (byte)(size >> 24); frame[6] = (byte)(size >> 16); frame[7] = (byte)(size >> 8); frame[8] = (byte)size; frame[9] = 0x65;
+            test.Input.Tag(FlvTagType.Video, (uint)(i * 1000), frame);
+            test.Input.Tag(FlvTagType.Audio, (uint)(i * 1000 + 10), Audio((byte)i));
+            await FixedDelayTests.UntilAsync(() => test.Engine.Snapshot.EmittedMediaTags >= (i + 1) * 2);
+        }
+        test.Control.SetTarget(4);
+        await FixedDelayTests.UntilAsync(() => test.Engine.Snapshot.Control.CompletedReplays == 1);
+        test.Clock.AdvanceTo(6000);
+        byte[] big = new byte[450_000]; big[0] = 0x17; big[1] = 1;
+        int bigSize = big.Length - 9;
+        big[5] = (byte)(bigSize >> 24); big[6] = (byte)(bigSize >> 16); big[7] = (byte)(bigSize >> 8); big[8] = (byte)bigSize; big[9] = 0x65;
+        test.Input.Tag(FlvTagType.Video, 6000, big);
+        await FixedDelayTests.UntilAsync(() => test.Engine.Snapshot.HistoryEvictedTags > 0);
+        test.Control.SetTarget(0);
+        await FixedDelayTests.UntilAsync(() => test.Engine.Snapshot.Control.CompletedSeeks == 1);
+        await test.Finish(15000);
+        Assert.Equal(0, test.Engine.Snapshot.BufferBytes);
+    }
+
     private static void AssertTimeline(List<(FlvTagType Type, uint Timestamp, byte[] Payload)> tags)
     {
         uint previous = 0;

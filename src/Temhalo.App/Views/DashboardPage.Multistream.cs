@@ -17,8 +17,10 @@ public sealed partial class DashboardPage
     private readonly Dictionary<string, TextBlock> _destinationStatuses = new();
     private readonly HttpClient _accountHttp = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
     private readonly CancellationTokenSource _accountLifetime = new();
+    private readonly SemaphoreSlim _settingsSaveGate = new(1, 1);
     private StreamingAccountService? _accounts;
     private PlatformEditor? _activeEditor;
+    private Action<bool>? _editorReadinessHandler;
     private int _setupStep = 1;
     private bool _setupGuiding, _editorSaving;
     private string? _editingDestinationId;
@@ -80,7 +82,7 @@ public sealed partial class DashboardPage
             AutomationProperties.SetName(enabled, "Diffuser vers " + destination.Name);
             enabled.Click += async (_, _) => await SaveDestinationSetAsync(_destinations.Select(value => value.Id == destination.Id ? value with { Enabled = enabled.IsChecked == true } : value).ToArray());
             var edit = new Button { Content = "Modifier" }; AutomationProperties.SetName(edit, "Modifier " + name.Text);
-            edit.Click += async (_, _) => await EditDestinationAsync(_destinations.FirstOrDefault(value => value.Id == destination.Id));
+            edit.Click += (_, _) => EditDestination(_destinations.FirstOrDefault(value => value.Id == destination.Id));
             var remove = new Button { Content = "Retirer" }; AutomationProperties.SetName(remove, "Retirer " + name.Text);
             remove.Click += async (_, _) => await SaveDestinationSetAsync(_destinations.Where(value => value.Id != destination.Id).ToArray());
             actions.Children.Add(enabled); actions.Children.Add(edit); actions.Children.Add(remove);
@@ -99,17 +101,17 @@ public sealed partial class DashboardPage
         }
         UpdateDestinationLabels(); RefreshSetup();
     }
-    private async void ChoosePlatformClicked(object sender, RoutedEventArgs e)
-        => await EditDestinationAsync(null, int.Parse((string)((FrameworkElement)sender).Tag));
-    private async void OtherProviderChanged(object sender, SelectionChangedEventArgs e)
+    private void ChoosePlatformClicked(object sender, RoutedEventArgs e)
+        => EditDestination(null, int.Parse((string)((FrameworkElement)sender).Tag));
+    private void OtherProviderChanged(object sender, SelectionChangedEventArgs e)
     {
         if (OtherProvider.SelectedItem is not ComboBoxItem item) return;
         int provider = int.Parse((string)item.Tag); OtherProvider.SelectedIndex = -1;
-        await EditDestinationAsync(null, provider);
+        EditDestination(null, provider);
     }
-    private Task EditDestinationAsync(DestinationSettings? existing, int provider = 0)
+    private void EditDestination(DestinationSettings? existing, int provider = 0)
     {
-        if (_dialogOpen || _settingsBusy || _session.Running || _starting || _accountMaintenance || existing is null && _destinations.Count >= 4) return Task.CompletedTask;
+        if (_dialogOpen || _settingsBusy || _session.Running || _starting || _accountMaintenance || existing is null && _destinations.Count >= 4) return;
         try
         {
             _activeEditor = new PlatformEditor(Accounts, existing, provider);
@@ -117,19 +119,25 @@ public sealed partial class DashboardPage
             EditorTitle.Text = (existing is null ? "Ajouter " : "Modifier ") + PlatformEditor.ProviderName(existing?.Provider ?? provider);
             SavePlatformButton.Content = existing is null ? "Ajouter la plateforme" : "Enregistrer";
             SavePlatformButton.IsEnabled = _activeEditor.CanSave;
-            _activeEditor.ReadinessChanged += ready => SavePlatformButton.IsEnabled = ready && !_editorSaving;
+            _editorReadinessHandler = ready => SavePlatformButton.IsEnabled = ready && !_editorSaving;
+            _activeEditor.ReadinessChanged += _editorReadinessHandler;
             PlatformEditorHost.Content = _activeEditor;
             EditorContainer.Visibility = Visibility.Visible;
             RefreshSetup(); EditorContainer.StartBringIntoView();
+            _activeEditor.Focus(FocusState.Programmatic);
         }
         catch (Exception ex) when (PlatformEditor.IsConnectionError(ex))
         { CancelEditor(); ShowError(PlatformEditor.SafeError(ex)); }
-        return Task.CompletedTask;
     }
     private void CancelEditor()
     {
         if (_editorSaving) return;
-        _activeEditor?.Close(); _activeEditor = null; _editingDestinationId = null;
+        if (_activeEditor is not null)
+        {
+            if (_editorReadinessHandler is not null) _activeEditor.ReadinessChanged -= _editorReadinessHandler;
+            _activeEditor.Close();
+        }
+        _editorReadinessHandler = null; _activeEditor = null; _editingDestinationId = null;
         PlatformEditorHost.Content = null; EditorContainer.Visibility = Visibility.Collapsed;
         _dialogOpen = false; RefreshSetup();
     }
@@ -179,19 +187,23 @@ public sealed partial class DashboardPage
     private async Task CommitRefreshedAccountAsync(string id, ConnectedAccount account, CancellationToken token)
     {
         // Once the server rotated a token, cancellation must not discard its replacement.
-        using var durability = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        while (_settingsBusy) await Task.Delay(50, durability.Token);
-        int index = _destinations.FindIndex(value => value.Id == id);
-        if (index < 0) return;
-        _settingsBusy = true;
+        using var durability = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await _settingsSaveGate.WaitAsync(durability.Token);
         try
         {
-            _destinations[index] = _destinations[index] with { Account = account };
-            var updated = _settings with { Destinations = Persistable(_destinations), ServerUrl = "", StreamKey = "" };
-            // Save before the next API request: Twitch refresh tokens rotate, even if that request fails.
-            await _settingsStore.SaveAsync(updated, durability.Token); _settings = updated;
+            int index = _destinations.FindIndex(value => value.Id == id);
+            if (index < 0) return;
+            _settingsBusy = true;
+            try
+            {
+                _destinations[index] = _destinations[index] with { Account = account };
+                var updated = _settings with { Destinations = Persistable(_destinations), ServerUrl = "", StreamKey = "" };
+                // Save before the next API request: Twitch refresh tokens rotate, even if that request fails.
+                await _settingsStore.SaveAsync(updated, durability.Token); _settings = updated;
+            }
+            finally { _settingsBusy = false; }
         }
-        finally { _settingsBusy = false; }
+        finally { _settingsSaveGate.Release(); }
     }
     private async Task<IReadOnlyList<RelayOutput>> ReadOutputsAsync(CancellationToken token)
     {
@@ -314,9 +326,19 @@ public sealed partial class DashboardPage
         finally { _settingsBusy = false; Refresh(); }
     }
     private void OpenDirectClicked(object sender, RoutedEventArgs e) { _setupGuiding = false; Navigate("direct"); }
-    private void CopyObsValueClicked(object sender, RoutedEventArgs e)
+    private async void CopyObsValueClicked(object sender, RoutedEventArgs e)
     {
-        try { var data = new DataPackage(); data.SetText((string)((FrameworkElement)sender).Tag); Clipboard.SetContent(data); }
+        try
+        {
+            var data = new DataPackage(); data.SetText((string)((FrameworkElement)sender).Tag); Clipboard.SetContent(data);
+            if (sender is Button button)
+            {
+                object? original = button.Content;
+                button.Content = "Copié";
+                await Task.Delay(1500);
+                if (!_closed && Equals(button.Content, "Copié")) button.Content = original;
+            }
+        }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
         { ShowError("Le presse-papiers est indisponible. Sélectionnez et copiez la valeur affichée."); }
     }
@@ -330,7 +352,7 @@ public sealed partial class DashboardPage
             var output = outputs.FirstOrDefault(value => value.Id == destination.Id);
             label.Text = !destination.Enabled ? "Désactivée" : !_session.Running ? "Émission arrêtée" : output?.Ready == true ? "Émission active" :
                 output?.Reconnecting == true ? "Reconnexion automatique" : "En attente du média";
-            if (_session.Running && output is { ExtraDelayMilliseconds: >= 1000 }) label.Text += $" · retard supplémentaire {output.ExtraDelayMilliseconds / 1000}s";
+            if (_session.Running && output is { ExtraDelayMilliseconds: >= 1000 }) label.Text += $" · retard supplémentaire {output.ExtraDelayMilliseconds / 1000} s";
             label.Foreground = Brush(_session.Running && output?.Ready == true ? "TemhaloSuccessBrush" : output?.Reconnecting == true ? "TemhaloWarningBrush" : "TemhaloMutedBrush");
             if (_directStatuses.TryGetValue(destination.Id, out var direct))
             {
@@ -340,7 +362,7 @@ public sealed partial class DashboardPage
         }
         ActiveOutputs.Text = outputs.Count > 1 && _session.Running ? string.Join("\n", outputs.Select(output =>
             output.Name + " · " + (output.Ready ? "Émission active" : output.Reconnecting ? "Reconnexion" : "En attente") +
-            (output.ExtraDelayMilliseconds >= 1000 ? $" · retard supplémentaire +{output.ExtraDelayMilliseconds / 1000}s" : ""))) : "";
+            (output.ExtraDelayMilliseconds >= 1000 ? $" · retard supplémentaire +{output.ExtraDelayMilliseconds / 1000} s" : ""))) : "";
         ActiveOutputs.Visibility = ActiveOutputs.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 }

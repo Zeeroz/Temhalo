@@ -1,6 +1,6 @@
 import { build } from 'esbuild';
 import sharp from 'sharp';
-import { cp, mkdir, readFile, writeFile, readdir, lstat, rename } from 'node:fs/promises';
+import { cp, mkdir, readFile, writeFile, lstat, rename, realpath } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,13 +54,12 @@ await writeFile(path.join(output,'manifest.json'),JSON.stringify(manifest,null,2
 await writeFile(path.join(output,'package.json'),JSON.stringify({type:'module',private:true}));
 await cp(path.join(root,'LICENSE'),path.join(output,'LICENSE'));
 await cp(new URL('../README.md',import.meta.url),path.join(output,'README.md'));
-// Bundle the actual runtime dependencies' notices, including transitive ws/utils/schema.
-const store = new URL('../node_modules/.pnpm/', import.meta.url);
-for (const prefix of ['@elgato+streamdeck@','@elgato+utils@','@elgato+schemas@','ws@']) {
-  const directory = (await readdir(store)).find(name=>name.startsWith(prefix));
-  if (!directory) throw new Error('Licence de dépendance introuvable : '+prefix);
-  const packageName = prefix.slice(0,-1).replace('+','/');
-  const source = new URL(`${directory}/node_modules/${packageName}/LICENSE`,store);
-  await cp(source,path.join(output,'licenses',prefix.slice(0,-1).replace('+','-')+'.txt'));
+// Bundle the actual runtime dependencies' notices from @elgato/streamdeck's own resolved node_modules graph.
+const pluginRoot = fileURLToPath(new URL('..', import.meta.url));
+const streamDeckRealDir = await realpath(path.join(pluginRoot, 'node_modules/@elgato/streamdeck'));
+const streamDeckNodeModules = path.resolve(streamDeckRealDir, '../..');
+for (const pkg of ['@elgato/streamdeck', '@elgato/utils', '@elgato/schemas', 'ws']) {
+  const source = path.join(streamDeckNodeModules, pkg, 'LICENSE');
+  await cp(source, path.join(output, 'licenses', pkg.replace('/', '-') + '.txt'));
 }
 console.log('Plugin construit : '+output);

@@ -12,7 +12,11 @@ try {
   await mkdir(artifacts, {recursive: true});
   // A fresh directory prevents stale files; no existing folder is ever deleted.
   const directory = await mkdtemp(join(artifacts, 'website-'));
-  await cp(join(root, 'website'), directory, {recursive: true});
+  const websiteSource = join(root, 'website');
+  await cp(websiteSource, directory, {
+    recursive: true,
+    filter: source => source !== join(websiteSource, 'README.md'),
+  });
   await writeFile(join(directory, 'index.html'), html);
   await writeFile(join(directory, 'release.json'), JSON.stringify(release, null, 2) + '\n');
   if (process.env.GITHUB_OUTPUT) {

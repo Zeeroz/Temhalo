@@ -29,7 +29,7 @@ internal sealed class RelayOutputGroup : IAsyncDisposable
     public RelayOutputGroup(LocalRelayOptions options, WindowsProcessJob job, ILogger logger)
     {
         _specifications = options.Outputs?.ToArray() ?? [new("primary", options.Destination is null ? "Fichier local" : "Sortie principale", options.Destination)];
-        if (_specifications.Length is < 1 or > 4 || _specifications.Select(output => output.Id).Distinct().Count() != _specifications.Length ||
+        if (_specifications.Length is < 1 or > 4 || _specifications.Select(output => output.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != _specifications.Length ||
             _specifications.Any(output => output.Id.Length is < 1 or > 40 || output.Id.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-') ||
                 output.Name.Length is < 1 or > 40 || output.Name.Any(char.IsControl)))
             throw new ArgumentException("Une à quatre sorties distinctes sont requises.");
@@ -51,6 +51,6 @@ internal sealed class RelayOutputGroup : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (_fanout is not null) await _fanout.DisposeAsync().ConfigureAwait(false);
-        foreach (var connection in _connections) await connection.DisposeAsync().ConfigureAwait(false);
+        await Task.WhenAll(_connections.Select(connection => connection.DisposeAsync().AsTask())).ConfigureAwait(false);
     }
 }

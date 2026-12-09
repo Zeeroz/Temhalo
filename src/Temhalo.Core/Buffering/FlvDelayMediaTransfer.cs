@@ -123,11 +123,14 @@ public partial class FlvDelayMediaTransfer : IMediaTransfer
         }
         finally
         {
+            SetWriter(null);
             _avc?.Dispose(); _aac?.Dispose();
             _avc = _aac = null;
-            _livePending?.Dispose(); _livePending = null;
+            var live = Interlocked.Exchange(ref _livePending, null);
+            live?.Dispose();
             _history = null;
             Interlocked.Exchange(ref _historyTags, 0); Interlocked.Exchange(ref _historyOldest, -1);
+            Interlocked.Exchange(ref _replayQueued, 0);
             // The using scope releases queued tags and ring storage after both tasks have ended.
         }
     }
@@ -182,14 +185,22 @@ public partial class FlvDelayMediaTransfer : IMediaTransfer
             while (true)
             {
                 cancellation.Token.ThrowIfCancellationRequested();
-                MaintainHistory();
+                MaintainHistory(historical && pending is not null);
                 Task changed = _control.Changed; // Capture before inspecting the mailbox: no lost wakeup.
                 var request = _control.Request;
-                bool increase = request.Version != _planner.Version &&
-                    request.TargetSeconds * 1000L > _planner.Snapshot(_clock.NowMilliseconds).ActiveDelayMilliseconds;
-                bool catchUpSeek = request.Version != _planner.Version &&
-                    ((_recoveryDelay > 0 && request.TargetSeconds * 1000L <= _planner.ScheduledDelay + _recoveryDelay) ||
+                long currentRecovery = Interlocked.Read(ref _recoveryDelay);
+                bool requestChanged = request.Version != _planner.Version;
+                bool increase = requestChanged &&
+                    request.TargetSeconds * 1000L > _planner.Snapshot(_clock.NowMilliseconds).ActiveDelayMilliseconds + currentRecovery;
+                bool catchUpSeek = requestChanged &&
+                    ((currentRecovery > 0 && request.TargetSeconds * 1000L <= _planner.ScheduledDelay + currentRecovery) ||
                      (request.TargetSeconds == 0 && Interlocked.Read(ref _lastAge) >= OutputBacklogToleranceMilliseconds));
+                if (requestChanged && !catchUpSeek && currentRecovery > 0 &&
+                    request.TargetSeconds * 1000L > _planner.ScheduledDelay + currentRecovery)
+                {
+                    _planner.AbsorbRecoveryDelay(currentRecovery);
+                    Interlocked.Exchange(ref _recoveryDelay, 0);
+                }
                 bool seek = _planner.Apply(request, _clock.NowMilliseconds);
                 // A repeated explicit zero can clear slow-output backlog even without IOException.
                 // Healthy zero remains idempotent; no automatic content skipping is introduced.
@@ -233,6 +244,8 @@ public partial class FlvDelayMediaTransfer : IMediaTransfer
                 try { await ProcessTagAsync(pending, cancellation.Token).ConfigureAwait(false); }
                 catch (Exception ex) when (_connection is not null && (ex is IOException or ObjectDisposedException))
                 {
+                    // If the fanout distributor itself permanently closed (e.g. fatal worker error), do not spin forever.
+                    if (_connection is Outputs.FanoutFlvOutput { IsClosed: true }) throw;
                     // Keep the pending tag and all queued media. Only a future IDR may resume output.
                     SetWriter(null);
                     _outputHeaderWritten = false;

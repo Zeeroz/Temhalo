@@ -13,6 +13,15 @@ return await RelayProgram.RunAsync(args);
 
 internal static class RelayProgram
 {
+    private static readonly JsonSerializerOptions IndentedJson = new() { WriteIndented = true };
+
+    private static int ParseIntOption(Dictionary<string, string> command, string name, int fallback)
+    {
+        if (!command.TryGetValue(name, out string? raw)) return fallback;
+        return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value)
+            ? value : throw new ArgumentException($"{name} attend un entier valide.");
+    }
+
     public static async Task<int> RunAsync(string[] args)
     {
         Console.OutputEncoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
@@ -44,21 +53,17 @@ internal static class RelayProgram
         Directory.CreateDirectory(runDirectory);
         string? stopFile = command.TryGetValue("--stop-file", out var stop) ? Path.GetFullPath(stop) : null;
         if (stopFile is not null && File.Exists(stopFile)) throw new IOException("Le fichier d'arrêt existe déjà.");
-        int? duration = command.TryGetValue("--run-seconds", out var seconds)
-            ? int.Parse(seconds, CultureInfo.InvariantCulture) : null;
+        int? duration = command.ContainsKey("--run-seconds") ? ParseIntOption(command, "--run-seconds", 0) : null;
         if (duration is < 1 or > 86400) throw new ArgumentException("--run-seconds doit être compris entre 1 et 86400.");
         var defaults = JsonSerializer.Deserialize<RelayDefaults>(await File.ReadAllTextAsync(
             Path.Combine(root, "config", "temhalo.defaults.json"))) ?? throw new IOException("Configuration par défaut invalide.");
-        int delaySeconds = command.TryGetValue("--delay-seconds", out var delayText)
-            ? int.Parse(delayText, CultureInfo.InvariantCulture) : defaults.Delay.InitialSeconds;
-        long bufferBytes = command.TryGetValue("--buffer-mib", out var bufferText)
-            ? checked(long.Parse(bufferText, CultureInfo.InvariantCulture) * 1024 * 1024) : defaults.Buffer.MaximumBytes;
+        int delaySeconds = ParseIntOption(command, "--delay-seconds", defaults.Delay.InitialSeconds);
+        long bufferBytes = command.ContainsKey("--buffer-mib")
+            ? checked((long)ParseIntOption(command, "--buffer-mib", 512) * 1024 * 1024) : defaults.Buffer.MaximumBytes;
         if (delaySeconds is < 0 or > 300 || bufferBytes is < 1048576 or > 4294967296)
             throw new ArgumentException("Délai attendu : 0..300 s ; mémoire attendue : 1..4096 MiB.");
-        int pauseSeconds = command.TryGetValue("--pause-step-seconds", out var pauseText)
-            ? int.Parse(pauseText, CultureInfo.InvariantCulture) : defaults.Delay.RequestedMaximumPauseStepSeconds;
-        int resumeSeconds = command.TryGetValue("--resume-seconds", out var resumeText)
-            ? int.Parse(resumeText, CultureInfo.InvariantCulture) : defaults.Delay.ResumeBetweenStepsSeconds;
+        int pauseSeconds = ParseIntOption(command, "--pause-step-seconds", defaults.Delay.RequestedMaximumPauseStepSeconds);
+        int resumeSeconds = ParseIntOption(command, "--resume-seconds", defaults.Delay.ResumeBetweenStepsSeconds);
         if (pauseSeconds is < 1 or > 20 || resumeSeconds is < 1 or > 10)
             throw new ArgumentException("Palier attendu : 1..20 s ; reprise intermédiaire : 1..10 s.");
         var tools = JsonSerializer.Deserialize<ResolvedTools>(await File.ReadAllTextAsync(
@@ -87,9 +92,15 @@ internal static class RelayProgram
         using var host = builder.Build();
         // The console owns cancellation; composition is shared with the future WinUI host.
         using var cancellation = new CancellationTokenSource();
-        ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; cancellation.Cancel(); };
+        ConsoleCancelEventHandler cancel = (_, e) =>
+        {
+            if (cancellation.IsCancellationRequested) { e.Cancel = false; return; }
+            e.Cancel = true;
+            cancellation.Cancel();
+        };
         Console.CancelKeyPress += cancel;
         var supervisor = host.Services.GetRequiredService<LocalRelaySupervisor>();
+        var supervisorLogger = host.Services.GetRequiredService<ILogger<LocalRelaySupervisor>>();
         DateTimeOffset started = DateTimeOffset.UtcNow;
         var elapsed = Stopwatch.StartNew();
         string statusFile = Path.Combine(runDirectory, "status.json");
@@ -98,9 +109,11 @@ internal static class RelayProgram
         Task relay = supervisor.RunAsync(cancellation.Token);
         bool warningLogged = false;
         string? lastRequestText = null;
+        DateTime? lastFailedRequestStamp = null;
         string? acceptedId = null;
         long? acceptedVersion = null;
         string? previousPhase = null;
+        bool relayAwaited = false;
         try
         {
             while (!relay.IsCompleted)
@@ -110,27 +123,31 @@ internal static class RelayProgram
                     string requestFile = Path.Combine(runDirectory, "delay-request.json");
                     if (File.Exists(requestFile))
                     {
-                        try
+                        var info = new FileInfo(requestFile);
+                        DateTime stamp = info.LastWriteTimeUtc;
+                        if (stamp != lastFailedRequestStamp)
                         {
-                            if (new FileInfo(requestFile).Length > 1024) throw new InvalidDataException("Commande trop volumineuse.");
-                            string requestText = await File.ReadAllTextAsync(requestFile);
-                            if (requestText != lastRequestText)
+                            try
                             {
-                                lastRequestText = requestText;
-                                var request = JsonSerializer.Deserialize<LocalDelayRequest>(requestText)
-                                    ?? throw new InvalidDataException("Commande vide.");
-                                if (!Guid.TryParse(request.Id, out _)) throw new InvalidDataException("Identifiant de commande invalide.");
-                                if (!request.Seconds.HasValue) throw new InvalidDataException("Délai manquant dans la commande.");
-                                var result = supervisor.DelayControl.SetTarget(request.Seconds.Value);
-                                acceptedId = request.Id; acceptedVersion = result.Version;
-                                host.Services.GetRequiredService<ILogger<LocalRelaySupervisor>>()
-                                    .LogInformation("Cible demandée : {Seconds} s, commande {Version}", request.Seconds, result.Version);
+                                if (info.Length > 1024) throw new InvalidDataException("Commande trop volumineuse.");
+                                string requestText = await File.ReadAllTextAsync(requestFile);
+                                if (requestText != lastRequestText)
+                                {
+                                    lastRequestText = requestText;
+                                    var request = JsonSerializer.Deserialize<LocalDelayRequest>(requestText)
+                                        ?? throw new InvalidDataException("Commande vide.");
+                                    if (!Guid.TryParse(request.Id, out _)) throw new InvalidDataException("Identifiant de commande invalide.");
+                                    if (!request.Seconds.HasValue) throw new InvalidDataException("Délai manquant dans la commande.");
+                                    var result = supervisor.DelayControl.SetTarget(request.Seconds.Value);
+                                    acceptedId = request.Id; acceptedVersion = result.Version;
+                                    supervisorLogger.LogInformation("Cible demandée : {Seconds} s, commande {Version}", request.Seconds, result.Version);
+                                }
                             }
-                        }
-                        catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or ArgumentException)
-                        {
-                            host.Services.GetRequiredService<ILogger<LocalRelaySupervisor>>()
-                                .LogWarning("Commande locale refusée ou indisponible : {Reason}", NativeLogSanitizer.Sanitize(ex.Message));
+                            catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or ArgumentException)
+                            {
+                                lastFailedRequestStamp = stamp;
+                                supervisorLogger.LogWarning("Commande locale refusée ou indisponible : {Reason}", NativeLogSanitizer.Sanitize(ex.Message));
+                            }
                         }
                     }
                 }
@@ -139,27 +156,26 @@ internal static class RelayProgram
                 if (phase != previousPhase)
                 {
                     previousPhase = phase;
-                    host.Services.GetRequiredService<ILogger<LocalRelaySupervisor>>()
-                        .LogInformation("Transition du délai : {Phase}", phase);
+                    supervisorLogger.LogInformation("Transition du délai : {Phase}", phase);
                 }
                 await WriteStatusAsync(statusFile, runDirectory, started, current, acceptedId, acceptedVersion, !cancellation.IsCancellationRequested);
-                if (!warningLogged && supervisor.Snapshot.Delay is { WarningObserved: true })
+                if (!warningLogged && current.Delay is { WarningObserved: true })
                 {
-                    host.Services.GetRequiredService<ILogger<LocalRelaySupervisor>>()
-                        .LogWarning("Le buffer a atteint le seuil d'alerte mémoire ({Ratio:P0})", defaults.Buffer.WarningUsageRatio);
+                    supervisorLogger.LogWarning("Le buffer a atteint le seuil d'alerte mémoire ({Ratio:P0})", defaults.Buffer.WarningUsageRatio);
                     warningLogged = true;
                 }
                 if ((duration.HasValue && elapsed.Elapsed.TotalSeconds >= duration.Value) ||
                     (stopFile is not null && File.Exists(stopFile))) cancellation.Cancel();
                 await Task.WhenAny(relay, Task.Delay(250));
             }
+            relayAwaited = true;
             await relay;
             return 0;
         }
         finally
         {
             cancellation.Cancel();
-            try { await relay; }
+            try { if (!relayAwaited) await relay; }
             finally
             {
                 Console.CancelKeyPress -= cancel;
@@ -206,7 +222,7 @@ internal static class RelayProgram
             StartedUtc = started, UpdatedUtc = DateTimeOffset.UtcNow, RunDirectory = directory, Relay = snapshot,
             AcceptedDelayCommandId = acceptedId, AcceptedDelayCommandVersion = acceptedVersion,
             AcceptingDelayCommands = acceptsCommands
-        }, new JsonSerializerOptions { WriteIndented = true });
+        }, IndentedJson);
         await File.WriteAllTextAsync(temporary, json);
         // A Windows reader may briefly hold the previous status without FILE_SHARE_DELETE.
         // Retry the rename; never expose a partially rewritten JSON document.

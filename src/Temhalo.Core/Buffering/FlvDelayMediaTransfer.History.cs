@@ -25,9 +25,11 @@ public partial class FlvDelayMediaTransfer
             throw new BufferLimitExceededException("Historique libéré, mais la limite RAM ne permet plus de conserver le délai demandé. Relais interrompu.");
     }
 
-    private void MaintainHistory()
+    private void MaintainHistory(bool hasHistoricalPending = false)
     {
-        long protectedPosition = _replayPosition ?? long.MaxValue;
+        long protectedPosition = _replayPosition.HasValue
+            ? Math.Max(0, _replayPosition.Value - (hasHistoricalPending ? 1 : 0))
+            : long.MaxValue;
         _history?.Trim(_clock.NowMilliseconds - 300_000, protectedPosition);
         var request = Interlocked.Exchange(ref _memoryRequest, null);
         if (request is not null)
@@ -66,7 +68,7 @@ public partial class FlvDelayMediaTransfer
         var replay = ReadReplay();
         historical = replay is not null;
         if (replay is not null) return replay;
-        var live = _livePending; _livePending = null;
+        var live = Interlocked.Exchange(ref _livePending, null);
         return live ?? ring.TryRead();
     }
 
@@ -99,7 +101,7 @@ public partial class FlvDelayMediaTransfer
         if (pending is not null && !historical)
         {
             // Such a tag has not been emitted: keep it separately until history playback catches up.
-            _livePending = pending; pending = null;
+            Volatile.Write(ref _livePending, pending); pending = null;
         }
         pending?.Dispose(); pending = null;
         RestoreReplay(position);

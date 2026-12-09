@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([string]$Tag = $env:GITHUB_REF_NAME, [switch]$ResumeDraft)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -28,10 +28,12 @@ Guide : https://github.com/Zeeroz/Temhalo/blob/main/docs/MISES-A-JOUR.md
 "@ | Set-Content -LiteralPath $notes -Encoding UTF8
 function Find-Release {
     # Draft releases can have an untagged URL and return 404 from /releases/tags/.
-    # List authenticated releases, resolve the numeric ID, then use it throughout.
-    $json = & gh api 'repos/Zeeroz/Temhalo/releases?per_page=100'
+    # Paginate all authenticated releases, resolve the numeric ID, then use it throughout.
+    $json = & gh api --paginate --slurp 'repos/Zeeroz/Temhalo/releases?per_page=100'
     if ($LASTEXITCODE) { throw 'Lecture des releases impossible.' }
-    $matchingReleases = @(($json -join "`n" | ConvertFrom-Json) | Where-Object tag_name -CEQ $Tag)
+    $pages = @($json -join "`n" | ConvertFrom-Json)
+    $allReleases = @($pages | ForEach-Object { $_ })
+    $matchingReleases = @($allReleases | Where-Object tag_name -CEQ $Tag)
     if ($matchingReleases.Count -gt 1) { throw 'Plusieurs releases portent ce tag. Vérification manuelle nécessaire.' }
     if ($matchingReleases.Count -eq 1) { return $matchingReleases[0] }
     return $null

@@ -78,13 +78,22 @@ export async function fetchReleases({token, fetchImpl = fetch} = {}) {
   throw new Error('Limite de pagination atteinte ; aucun choix partiel de version ne sera publié.');
 }
 
+function formatSize(bytes) {
+  const mib = bytes / (1024 * 1024);
+  return mib >= 1 ? `${mib.toFixed(1).replace('.', ',')} Mo` : `${Math.max(1, Math.round(bytes / 1024))} Ko`;
+}
+
 export function renderRelease(template, release) {
   const values = {
     RELEASE_VERSION: release.version,
     RELEASE_LABEL: release.prerelease ? 'Version preview' : 'Version stable',
     RELEASE_NOTICE: release.prerelease ? 'Version en cours de test. ' : '',
     INSTALLER_URL: release.assets.installer.url,
+    INSTALLER_SIZE: formatSize(release.assets.installer.bytes),
+    INSTALLER_SHA256: release.assets.installer.sha256,
     PORTABLE_URL: release.assets.portable.url,
+    PORTABLE_SIZE: formatSize(release.assets.portable.bytes),
+    PORTABLE_SHA256: release.assets.portable.sha256,
     RELEASE_URL: release.releaseUrl,
   };
   const escape = value => String(value).replace(/[&<>"']/g, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]));

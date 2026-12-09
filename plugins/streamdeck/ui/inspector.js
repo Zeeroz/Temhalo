@@ -12,7 +12,7 @@
     status: ['État du flux', 'Lecture seule : entrée OBS et sorties prêtes. Appuyer pour actualiser.'],
     dial: ['Régler à la molette', 'Tourner : ajuster la cible. Appuyer : appliquer la protection.'],
   };
-  let socket, uuid, action, actionContext, kind, settings = {};
+  let socket, uuid, action, actionContext, kind, shortcutsKind, settings = {};
   let lastSaved, requestId = 0, pending = null, editing = false, saveTimer;
   const session = crypto.randomUUID();
   const configurable = () => ['preset', 'increase', 'decrease', 'dial'].includes(kind);
@@ -30,13 +30,19 @@
     return true;
   }
   function shortcuts() {
-    $('quick-values').replaceChildren(...(kind === 'preset' ? [0, 15, 30, 60] : [5, 10, 15, 30]).map(value => {
-      const button = document.createElement('button');
-      button.type = 'button'; button.textContent = `${value} s`; button.disabled = !ready();
-      button.dataset.value = String(value);
-      button.addEventListener('click', () => commit(value));
-      return button;
-    }));
+    const container = $('quick-values');
+    if (shortcutsKind !== kind) {
+      shortcutsKind = kind;
+      container.replaceChildren(...(kind === 'preset' ? [0, 15, 30, 60] : [5, 10, 15, 30]).map(value => {
+        const button = document.createElement('button');
+        button.type = 'button'; button.textContent = `${value} s`;
+        button.dataset.value = String(value);
+        button.addEventListener('click', () => commit(value));
+        return button;
+      }));
+    }
+    const disabled = !ready();
+    for (const button of container.children) button.disabled = disabled;
   }
   function highlight(value) {
     for (const button of $('quick-values').children) button.setAttribute('aria-pressed', String(Number(button.dataset.value) === value));

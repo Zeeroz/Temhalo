@@ -71,16 +71,6 @@ public sealed partial class PlatformEditor : UserControl
         ServerInput.Text = value.ServerUrl; KeyInput.Password = value.StreamKey;
         ManualChoice.IsOn = _provider > 2 || value.Account is null &&
             (value.StreamKey.Length > 0 || !_accounts.IsConnectionConfigured((StreamingProvider)_provider));
-        ProviderDescription.Text = _provider switch
-        {
-            0 => "Reliez votre chaîne Twitch, ou renseignez votre clé de stream.",
-            1 => "Reliez votre chaîne YouTube, puis choisissez le live préparé dans Studio.",
-            2 => "Reliez votre compte Kick via le service de connexion Temhalo. Le média part directement vers Kick. La clé manuelle reste disponible.",
-            4 => "TikTok doit vous avoir donné accès à un serveur et une clé LIVE. Temhalo ne débloque pas cet accès.",
-            5 => "Préparez votre diffusion dans Facebook Live Producer, puis copiez le serveur et la clé.",
-            6 => "Copiez le serveur et la clé de votre tableau de bord Restream.",
-            _ => "Utilisez le serveur RTMP ou RTMPS et la clé fournis par votre service."
-        };
         KeyHelp.Text = _provider switch
         {
             0 => "Twitch → Tableau de bord des créateurs → Paramètres → Stream. Serveur automatique Twitch prérempli ; vous pouvez le modifier.",
@@ -111,10 +101,16 @@ public sealed partial class PlatformEditor : UserControl
             0 => "Copiez votre clé depuis les paramètres Stream du tableau de bord Twitch.",
             1 => "Ouvrez votre diffusion dans YouTube Studio, puis copiez sa clé de diffusion ici.",
             2 => "Copiez le serveur et la clé depuis les paramètres de diffusion de votre tableau de bord Kick.",
-            4 => "Utilisez le serveur et la clé LIVE fournis par TikTok, si votre compte y a accès.",
-            _ => "Copiez le serveur et la clé de diffusion fournis par votre service."
-        } : _provider == 1 ? "Reliez votre chaîne YouTube, puis choisissez le live préparé dans Studio."
-            : "Autorisez Temhalo dans votre navigateur. Votre mot de passe ne se saisit jamais ici.";
+            4 => "TikTok doit vous avoir donné accès à un serveur et une clé LIVE. Temhalo ne débloque pas cet accès.",
+            5 => "Préparez votre diffusion dans Facebook Live Producer, puis copiez le serveur et la clé.",
+            6 => "Copiez le serveur et la clé depuis votre tableau de bord Restream.",
+            _ => "Copiez le serveur RTMP ou RTMPS et la clé fournis par votre service."
+        } : _provider switch
+        {
+            1 => "Reliez votre chaîne YouTube, puis choisissez le live préparé dans Studio.",
+            2 => "Reliez votre compte Kick via le service de connexion Temhalo. Le média part directement vers Kick.",
+            _ => "Autorisez Temhalo dans votre navigateur. Votre mot de passe ne se saisit jamais ici."
+        };
         ManualChoice.Visibility = _provider <= 2 && (_account is not null || _accounts.IsConnectionConfigured((StreamingProvider)_provider))
             ? Visibility.Visible : Visibility.Collapsed;
         ManualFields.Visibility = manual ? Visibility.Visible : Visibility.Collapsed;
@@ -173,7 +169,7 @@ public sealed partial class PlatformEditor : UserControl
     private void BroadcastChanged(object sender, SelectionChangedEventArgs e)
     { if (!_loading && _account is not null) _account = _account with { BroadcastId = (BroadcastChoice.SelectedItem as YouTubeBroadcast)?.Id ?? "", BroadcastTitle = (BroadcastChoice.SelectedItem as YouTubeBroadcast)?.Title ?? "" }; ReadinessChanged?.Invoke(CanSave); }
     private void CancelConnectionClicked(object sender, RoutedEventArgs e) => _authorization?.Cancel();
-    public static bool IsConnectionError(Exception ex) => ex is AccountConnectionException or HttpRequestException or IOException or
+    public static bool IsConnectionError(Exception ex) => ex is AccountConnectionException or HttpRequestException or IOException or UnauthorizedAccessException or
         System.ComponentModel.Win32Exception or ArgumentException or System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException or FormatException;
     public static string SafeError(Exception ex) => ex is AccountConnectionException ? ex.Message : "La plateforme est indisponible ou sa réponse est inattendue. Réessayez, ou utilisez une clé manuelle.";
 }

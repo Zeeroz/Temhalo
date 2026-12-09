@@ -1,6 +1,8 @@
 # Voir le flux retardé de Temhalo dans VLC
 
-Le bouton **Direct → Ouvrir l’aperçu VLC** prépare le récepteur local et ouvre VLC avec le profil de lecture corrigé. Aucun terminal n’est nécessaire. Le premier serveur MediaMTX (port 1935) reçoit OBS ; un second serveur, limité à la boucle locale, remplace la plateforme pour ce test. La chaîne passthrough de Temhalo reste identique ; seul son destinataire change.
+> **Note (`0.7.0-preview.8` et ultérieures)** : le bouton intégré **Direct → Ouvrir l’aperçu VLC** et le récepteur local automatique ont été retirés de l’interface pour alléger l’application. Pour tester localement dans VLC depuis les sources, utilisez les scripts PowerShell décrits à la section [Scripts facultatifs pour le développement](#scripts-facultatifs-pour-le-développement) ci-dessous (`Start-LocalPreview.ps1` et `Open-LocalPreview.ps1`). Les sections suivantes restent conservées comme archive de validation.
+
+Le bouton **Direct → Ouvrir l’aperçu VLC** (versions `0.7.0-preview.5` à `preview.7`) préparait le récepteur local et ouvrait VLC avec le profil de lecture corrigé. Le premier serveur MediaMTX (port 1935) reçoit OBS ; un second serveur, limité à la boucle locale, remplace la plateforme pour ce test. La chaîne passthrough de Temhalo reste identique ; seul son destinataire change.
 
 ```text
 OBS → MediaMTX :1935 → Temhalo et son délai → MediaMTX :1936 → VLC

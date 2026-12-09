@@ -1,5 +1,13 @@
 # Historique
 
+## 0.7.0-preview.13
+
+- Suppression complète de la dépendance `Microsoft.AspNetCore.App` (~90 DLL) dans l’application Windows : le retour OAuth local utilise désormais un listener TCP loopback léger (IPv4 et IPv6 pour `localhost`), allégeant nettement l’installeur et le ZIP portable.
+- Fiabilité et performances du moteur média (`Temhalo.Core`) : séparation des signaux d’attente sur la file SPSC (suppression des réveils continus sur chaque tag entrant), correction d’un crash lors d’un `Seek` après éviction RAM en relecture, synchronisation des resets multistream et suppression de la ré-émission redondante des en-têtes AVC/AAC sur les images clés de même génération.
+- Sécurité et supervision : correction d’un crash de lecture MediaMTX sur message court (`PublisherTracker`), vérification TLS explicite (`-tls_verify 1`) sur les sorties `rtmps://`, rédaction des secrets appliquée aussi au journal live et étendue (`access_token`, `refresh_token`, `client_secret`, JSON, `Bearer`/`OAuth`), détection de fichiers/DLL inattendus dans le cache natif, durcissement ACL du canal Stream Deck (`FirstPipeInstance` + refus `NetworkSid`), purge automatique des anciens dossiers de mise à jour et durcissement du broker Kick (`ForwardedHeaders` opt-in, rate-limiting ciblé sur `/oauth/token`, `SocketsHttpHandler`).
+- Interface WinUI 3 et confort : confirmation avant fermeture de la fenêtre pendant un live actif, arrêt propre protégé contre les exceptions, synchronisation `RelaySession`, corrections `WrapPanel` / `PlatformEditor` / `Personnalisé` / limite mémoire, raccourcis `Entrée`/`Échap` sur le délai personnalisé, export de diagnostic enrichi, et mémorisation du choix du raccourci Bureau dans l’installeur NSIS.
+- Plugin Stream Deck, site vitrine, CI/CD et documentation : résolution déterministe des licences du plugin, empreintes SHA-256 et tailles affichées sur la carte de téléchargement du site, couverture packaging/inventaire sur les pull requests et alignement complet de la documentation.
+
 ## 0.7.0-preview.12
 
 Les 0.7.0-preview.10 et preview.11 n'ont pas été publiées : leur build a été arrêté par le contrôle de l'inventaire de désinstallation. Cette version les remplace.

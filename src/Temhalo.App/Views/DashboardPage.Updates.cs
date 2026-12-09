@@ -91,7 +91,7 @@ public sealed partial class DashboardPage
                     new Progress<int>(percent => { if (!_closed) UpdateProgress.Value = percent; }), cancellation.Token);
                 UpdateStatus.Text = _installedCopy ? "Téléchargement terminé. Empreinte SHA-256 vérifiée." :
                     "Téléchargement vérifié. Ouvrez le dossier pour lancer l’installeur.";
-                if (!_installedCopy)
+                if (!_installedCopy && !_closed && !_shuttingDown)
                     System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.GetDirectoryName(_downloadedUpdate.FilePath)!) { UseShellExecute = true });
             }
         }
@@ -129,10 +129,15 @@ public sealed partial class DashboardPage
         _settingsBusy = true; Refresh();
         try
         {
+            bool channelChanged = IncludePreviewUpdates.IsOn != _settings.IncludePreviewUpdates;
             var updated = _settings with { CheckUpdatesOnStartup = CheckUpdatesAtStartup.IsOn, IncludePreviewUpdates = IncludePreviewUpdates.IsOn };
             await _settingsStore.SaveAsync(updated); _settings = updated;
-            _availableUpdate = null; _downloadedUpdate = null;
-            UpdateStatus.Text = "Préférences enregistrées. Recherchez les versions du canal choisi.";
+            if (channelChanged)
+            {
+                _availableUpdate = null; _downloadedUpdate = null;
+                UpdateStatus.Text = "Préférences enregistrées. Recherchez les versions du canal choisi.";
+            }
+            else UpdateStatus.Text = "Préférences enregistrées.";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {

@@ -25,13 +25,16 @@ public sealed class LocalRelaySupervisor(LocalRelayOptions options, ILogger<Loca
         get
         {
             var stored = Volatile.Read(ref _snapshot);
-            var delay = Volatile.Read(ref _transfer)?.Snapshot;
-            var outputs = Volatile.Read(ref _outputs)?.Snapshots(_transfer?.BytesTransferred ?? 0) ?? [];
+            var transfer = Volatile.Read(ref _transfer);
+            var outputGroup = Volatile.Read(ref _outputs);
+            var delay = transfer?.Snapshot;
+            var outputs = outputGroup?.Snapshots(transfer?.BytesTransferred ?? 0) ?? [];
             var output = outputs.FirstOrDefault();
             bool running = stored.State is not ("Stopped" or "Faulted");
-            long reservation = running ? _outputs?.ReservedBytes ?? 0 : 0;
-            if (delay is not null && _outputs?.ReservedBytes > 0)
-                delay = delay with { BufferBytes = delay.BufferBytes + reservation, PeakBufferBytes = delay.PeakBufferBytes + _outputs.ReservedBytes,
+            long reservedBytes = outputGroup?.ReservedBytes ?? 0;
+            long reservation = running ? reservedBytes : 0;
+            if (delay is not null && reservedBytes > 0)
+                delay = delay with { BufferBytes = delay.BufferBytes + reservation, PeakBufferBytes = delay.PeakBufferBytes + reservedBytes,
                     MaximumBufferBytes = options.FixedDelay.MaximumBufferBytes,
                     BufferWarning = delay.BufferBytes + reservation >= options.FixedDelay.MaximumBufferBytes * options.FixedDelay.WarningUsageRatio };
             string state = !running ? stored.State : Volatile.Read(ref _stopping) != 0 ? "Draining" :
@@ -45,7 +48,7 @@ public sealed class LocalRelaySupervisor(LocalRelayOptions options, ILogger<Loca
                 MediaMtxPid = running && Volatile.Read(ref _serverPid) is > 0 and var server ? server : null,
                 ReaderPid = running && Volatile.Read(ref _readerPid) is > 0 and var reader ? reader : null,
                 EmitterPid = running ? output?.Pid : null,
-                Attempt = outputs.Count == 0 ? 0 : outputs.Max(o => o.Attempt), OutputFile = _outputs?.FirstFile,
+                Attempt = outputs.Count == 0 ? 0 : outputs.Max(o => o.Attempt), OutputFile = outputGroup?.FirstFile,
                 BytesTransferred = outputs.Sum(o => o.BytesWritten), Delay = delay,
                 IngestConnected = running && _publisher.Connected,
                 OutputReady = running && outputs.Any(o => o.Ready && o.Pid is not null), Outputs = outputs
@@ -84,7 +87,12 @@ public sealed class LocalRelaySupervisor(LocalRelayOptions options, ILogger<Loca
         }
         catch (Exception ex)
         {
-            fault = options.Destination?.Redact(ex.Message) ?? NativeLogSanitizer.Sanitize(ex.Message);
+            string message = SecretRedactor.Shared.Redact(ex.Message);
+            if (options.Destination is not null) message = options.Destination.Redact(message);
+            if (options.Outputs is not null)
+                foreach (var item in options.Outputs)
+                    if (item.Destination is not null) message = item.Destination.Redact(message);
+            fault = NativeLogSanitizer.Sanitize(message);
             logger.LogError("Session interrompue : {Reason}", fault);
             throw;
         }
@@ -238,13 +246,19 @@ public sealed class LocalRelaySupervisor(LocalRelayOptions options, ILogger<Loca
         "-map_metadata", "-1", "-f", "flv", "-flvflags", "no_duration_filesize", "-flush_packets", "1", "pipe:1"
     ];
 
-    internal static string[] EmitterArguments(string file, bool network = false) =>
-    [
-        "-hide_banner", "-loglevel", "warning", "-nostats", "-nostdin", "-n", "-f", "flv",
-        "-analyzeduration", "1000000", "-probesize", "1048576", "-i", "pipe:0",
-        "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-map_metadata", "-1",
-        "-progress", "pipe:2", "-stats_period", "1", "-flush_packets", "1", "-f", "flv",
-        // Live FLV is flushed per packet. Avoid TCP coalescing/delayed-ACK waits on small RTMP writes.
-        .. (network ? new[] { "-flvflags", "no_duration_filesize", "-rw_timeout", "10000000", "-tcp_nodelay", "1" } : Array.Empty<string>()), file
-    ];
+    internal static string[] EmitterArguments(string file, bool network = false)
+    {
+        bool rtmps = network && file.StartsWith("rtmps://", StringComparison.OrdinalIgnoreCase);
+        return
+        [
+            "-hide_banner", "-loglevel", "warning", "-nostats", "-nostdin", "-n", "-f", "flv",
+            "-analyzeduration", "1000000", "-probesize", "1048576", "-i", "pipe:0",
+            "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-map_metadata", "-1",
+            "-progress", "pipe:2", "-stats_period", "1", "-flush_packets", "1", "-f", "flv",
+            // Live FLV is flushed per packet. Avoid TCP coalescing/delayed-ACK waits on small RTMP writes.
+            .. (network ? new[] { "-flvflags", "no_duration_filesize", "-rw_timeout", "10000000", "-tcp_nodelay", "1" } : Array.Empty<string>()),
+            .. (rtmps ? new[] { "-tls_verify", "1" } : Array.Empty<string>()),
+            file
+        ];
+    }
 }

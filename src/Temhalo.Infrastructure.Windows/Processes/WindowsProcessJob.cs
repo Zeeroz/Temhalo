@@ -15,7 +15,7 @@ internal sealed class WindowsProcessJob : IDisposable
         _handle = CreateJobObjectW(IntPtr.Zero, null);
         if (_handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
         var limits = new ExtendedLimitInformation();
-        limits.BasicLimitInformation.LimitFlags = 0x00002000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        limits.BasicLimitInformation.LimitFlags = 0x00002000 | 0x00000400; // KILL_ON_JOB_CLOSE | DIE_ON_UNHANDLED_EXCEPTION
         if (!SetInformationJobObject(_handle, 9, ref limits, (uint)Marshal.SizeOf<ExtendedLimitInformation>()))
         {
             int error = Marshal.GetLastWin32Error();

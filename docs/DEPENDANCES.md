@@ -1,10 +1,10 @@
 # Dépendances natives et licences Temhalo
 
-L'option initiale d'embarquer MediaMTX et FFmpeg est remplacée pour la **préversion 0.6.0-preview.1** par une acquisition directe depuis leurs releases officielles, au premier démarrage du relais. Le ZIP portable inclut .NET/ASP.NET Core et WinUI, mais aucun binaire de ces deux outils média. Les URL et SHA-256 restent fixés ; les fichiers amont et leurs notices sont conservés sans modification dans le cache utilisateur. Les lancements suivants peuvent utiliser ce cache hors ligne. Ce choix est documenté dans [l'étape 6](ETAPE-6.md).
+L'option initiale d'embarquer MediaMTX et FFmpeg est remplacée par une acquisition directe depuis le miroir permanent `native-tools` de Temhalo (puis les releases officielles), au premier démarrage du relais. Le ZIP portable inclut .NET 8 et WinUI, mais aucun binaire de ces deux outils média. Les URL et SHA-256 restent fixés ; les fichiers amont et leurs notices sont conservés sans modification dans le cache utilisateur. Les lancements suivants peuvent utiliser ce cache hors ligne. Ce choix est documenté dans [l'étape 6](ETAPE-6.md).
 
 En développement, `tools/native/Get-NativeTools.ps1` acquiert ces fichiers dans `artifacts/`. Ce téléchargement préalable permet de compiler et vérifier le poste sans construire immédiatement un installeur. Les URL ne suivent pas `latest` et les empreintes sont conservées dans le manifeste versionné.
 
-Depuis la **0.7.0-preview.10**, chaque outil liste plusieurs sources (`Urls`) essayées dans l'ordre : d'abord le miroir permanent de Temhalo (release GitHub `native-tools` du dépôt, jamais supprimée), puis la release amont. L'empreinte SHA-256 identifie l'archive : une source absente ou altérée est ignorée au profit de la suivante. `tools/Publish-NativeMirror.ps1` copie les archives verrouillées dans ce miroir avant chaque publication (job `release` de la CI) et refuse de publier si aucune source ne les fournit plus. Pour changer de build, mettre à jour `Version`, `ArchiveName`, `ArchiveRoot`, `Sha256` et les deux URL ; le miroir est complété à la publication suivante.
+Depuis la **0.7.0-preview.12**, chaque outil liste plusieurs sources (`Urls`) essayées dans l'ordre : d'abord le miroir permanent de Temhalo (release GitHub `native-tools` du dépôt, jamais supprimée), puis la release amont. L'empreinte SHA-256 identifie l'archive : une source absente ou altérée est ignorée au profit de la suivante. `tools/Publish-NativeMirror.ps1` copie les archives verrouillées dans ce miroir avant chaque publication (job `release` de la CI) et refuse de publier si aucune source ne les fournit plus. Pour changer de build, mettre à jour `Version`, `ArchiveName`, `ArchiveRoot`, `Sha256` et les deux URL ; le miroir est complété à la publication suivante.
 
 ## MediaMTX
 
@@ -26,7 +26,7 @@ Le package collecte les licences, notices et métadonnées des composants NuGet 
 
 ## .NET et interface
 
-Depuis le raccordement navigateur de l'étape 5 bis, `Temhalo.Infrastructure.Windows` référence `Microsoft.AspNetCore.App` pour Kestrel. Les exécutions depuis les sources nécessitent les runtimes .NET/ASP.NET Core 8 x64 ; le package portable de l'étape 6 les inclut, avec Windows App SDK. Les ressources navigateur et fontes sont intégrées ; aucun CDN ni package web payant.
+L'application desktop (`Temhalo.App` et `Temhalo.Infrastructure.Windows`) s'appuie uniquement sur le runtime **.NET 8** et **Windows App SDK** : le retour OAuth local utilise un listener TCP loopback léger et le plugin Stream Deck communique par *named pipe* Windows, sans dépendance `Microsoft.AspNetCore.App`. Seul le service serveur optionnel `services/Temhalo.AccountBroker` (et ses tests d'intégration) utilise ASP.NET Core 8. Le package portable et l'installeur incluent .NET 8 et Windows App SDK ; aucun CDN ni package payant.
 
 Les packages NuGet sont déclarés et verrouillés, avec leurs propres licences et notices. Le développement utilise un outillage gratuit ; la compilation en ligne de commande n'exige pas l'achat de Visual Studio. Pour un IDE, employer une édition dont les conditions correspondent à l'usage prévu.
 

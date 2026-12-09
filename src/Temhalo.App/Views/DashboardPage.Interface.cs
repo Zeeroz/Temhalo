@@ -2,10 +2,11 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Temhalo.Infrastructure.Windows.Logging;
 using Temhalo.Infrastructure.Windows.Settings;
-using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage.Pickers;
+using Windows.System;
 
 namespace Temhalo.App.Views;
 
@@ -46,8 +47,29 @@ public sealed partial class DashboardPage
     private void UpdatePresetSelection()
     {
         if (DirectPresets is null) return;
+        bool customOpen = CustomDelayEditor?.Visibility == Visibility.Visible;
         foreach (var button in DirectPresets.Children.OfType<ToggleButton>())
-            button.IsChecked = (int)button.Tag == Vm.TargetSeconds || (int)button.Tag == -1 && !DelayPresets.Contains(Vm.TargetSeconds);
+        {
+            int tag = (int)button.Tag;
+            button.IsChecked = tag == -1 ? customOpen || !DelayPresets.Contains(Vm.TargetSeconds) : tag == Vm.TargetSeconds;
+        }
+    }
+
+    private void DelayNumberKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter && Vm.ApplyCommand.CanExecute(null))
+        {
+            Vm.ApplyCommand.Execute(null);
+            UpdatePresetSelection();
+            Refresh();
+            e.Handled = true;
+        }
+        else if (e.Key == VirtualKey.Escape && CustomDelayEditor.Visibility == Visibility.Visible)
+        {
+            CustomDelayEditor.Visibility = Visibility.Collapsed;
+            UpdatePresetSelection();
+            e.Handled = true;
+        }
     }
     private async void SaveMemoryClicked(object sender, RoutedEventArgs e)
     {
@@ -79,19 +101,32 @@ public sealed partial class DashboardPage
 
     private void ManagePlatformsClicked(object sender, RoutedEventArgs e) => Navigate("diffusion");
 
-    private async Task<bool> ConfirmStopAsync()
+    public Task<bool> ConfirmCloseWhileLiveAsync() => ShowConfirmationAsync(
+        "Fermer Temhalo pendant le live ?",
+        "Le relais est actuellement actif. Fermer Temhalo interrompra l’émission vers vos plateformes après la vidange en cours.",
+        "Fermer et arrêter le relais",
+        "Rester en direct");
+
+    private Task<bool> ConfirmStopAsync() => ShowConfirmationAsync(
+        "Arrêter le relais ?",
+        "L’émission vers toutes les plateformes de Temhalo sera interrompue. OBS reste ouvert. Vous pourrez redémarrer le relais quand vous le souhaiterez.",
+        "Arrêter le relais",
+        "Continuer la diffusion");
+
+    private async Task<bool> ShowConfirmationAsync(string title, string content, string primary, string close)
     {
+        if (_dialogOpen) return false;
         _dialogOpen = true;
         try
         {
             return await new ContentDialog
             {
-                XamlRoot = XamlRoot, Title = "Arrêter le relais ?",
-                Content = "L’émission vers toutes les plateformes de Temhalo sera interrompue. OBS reste ouvert. Vous pourrez redémarrer le relais quand vous le souhaiterez.",
-                PrimaryButtonText = "Arrêter le relais", CloseButtonText = "Continuer la diffusion",
-                DefaultButton = ContentDialogButton.Close, RequestedTheme = ElementTheme.Dark
+                XamlRoot = XamlRoot, Title = title, Content = content,
+                PrimaryButtonText = primary, CloseButtonText = close,
+                DefaultButton = ContentDialogButton.Close
             }.ShowAsync() == ContentDialogResult.Primary;
         }
+        catch (System.Runtime.InteropServices.COMException) { return false; }
         finally { _dialogOpen = false; Refresh(); }
     }
 
@@ -167,7 +202,38 @@ public sealed partial class DashboardPage
             picker.FileTypeChoices.Add("Journal texte", new[] { ".txt" });
             WinRT.Interop.InitializeWithWindow.Initialize(picker, _windowHandle);
             var file = await picker.PickSaveFileAsync();
-            if (file is not null) await File.WriteAllLinesAsync(file.Path, _journal.Select(SecretRedactor.Shared.Redact));
+            if (file is not null)
+            {
+                var lines = new List<string>
+                {
+                    $"Temhalo diagnostic · {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}",
+                    $"Version : {InstalledVersionText.Text}",
+                    $"Relais : {Vm.SessionText} · Cible : {Vm.TargetText} · Délai actuel : {Vm.CurrentText}",
+                    $"Mémoire : {Vm.BufferText} · Entrée : {Vm.InputRate} · Sortie : {Vm.OutputRate}",
+                    "--- Événements récents ---"
+                };
+                lines.AddRange(_journal.Select(SecretRedactor.Shared.Redact));
+                if (Directory.Exists(_session.LogsDirectoryPath))
+                {
+                    var latestLog = new DirectoryInfo(_session.LogsDirectoryPath).GetFiles("temhalo-*.log")
+                        .OrderByDescending(item => item.LastWriteTimeUtc).FirstOrDefault();
+                    if (latestLog is not null)
+                    {
+                        lines.Add("--- Extrait du dernier journal fichier ---");
+                        using var stream = new FileStream(latestLog.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                        using var reader = new StreamReader(stream);
+                        var tail = new Queue<string>(300);
+                        while (await reader.ReadLineAsync() is { } logLine)
+                        {
+                            if (tail.Count >= 300) tail.Dequeue();
+                            tail.Enqueue(SecretRedactor.Shared.Redact(logLine));
+                        }
+                        lines.AddRange(tail);
+                    }
+                }
+                await File.WriteAllLinesAsync(file.Path, lines);
+                ShowInfo("Diagnostic exporté", "Le fichier de diagnostic (clés et URLs masquées) a été enregistré.");
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
         { ShowError("Le journal n’a pas pu être exporté."); }

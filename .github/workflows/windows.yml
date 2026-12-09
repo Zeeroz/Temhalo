@@ -66,8 +66,15 @@ jobs:
           if ($LASTEXITCODE) { throw 'Build failed' }
           dotnet test Temhalo.sln -c Release -p:Platform=x64 --no-build --no-restore --logger trx --results-directory artifacts/test-results
           if ($LASTEXITCODE) { throw 'Tests failed' }
-      - name: Produire le ZIP et l’installeur
-        if: github.event_name != 'pull_request'
+      - name: Conserver les rapports de tests
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: test-results-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: ignore
+          retention-days: 7
+          path: artifacts/test-results
+      - name: Produire et vérifier le ZIP, le plugin Stream Deck et l’installeur
         shell: pwsh
         run: |
           ./tools/Package-Windows.ps1
@@ -78,10 +85,6 @@ jobs:
           # The deletion inventory must include every shipped version and stay in Git.
           git diff --exit-code -- packaging/windows/uninstall-inventory.json
           if ($LASTEXITCODE) { throw 'Inventaire modifié : exécuter Build-Installer localement et committer uninstall-inventory.json avant de publier.' }
-      - name: Valider le plugin Stream Deck sur les pull requests
-        if: github.event_name == 'pull_request'
-        shell: pwsh
-        run: ./tools/Build-StreamDeck.ps1
       - name: Tester installation, mise à jour et désinstallation isolées
         if: github.event_name != 'pull_request'
         shell: pwsh
@@ -104,6 +107,9 @@ jobs:
     needs: build
     runs-on: windows-2025
     timeout-minutes: 10
+    concurrency:
+      group: temhalo-release-mirror
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:

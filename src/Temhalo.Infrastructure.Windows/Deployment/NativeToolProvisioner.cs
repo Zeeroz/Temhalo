@@ -26,71 +26,103 @@ public sealed class NativeToolProvisioner(string lockFile, string cacheDirectory
             throw new InvalidDataException("Manifeste des outils natifs invalide.");
         string root = Path.GetFullPath(cacheDirectory); Directory.CreateDirectory(root);
         await using var gate = await AcquireLockAsync(Path.Combine(root, "install.lock"), token).ConfigureAwait(false);
-        using var ownedClient = client is null ? new HttpClient { Timeout = TimeSpan.FromMinutes(10) } : null;
-        var http = client ?? ownedClient!;
-        var results = new Dictionary<string, string>();
-        foreach (var tool in manifest.Tools)
+        HttpClient? ownedClient = null;
+        try
         {
-            var sources = tool.Urls ?? (tool.Url is null ? Array.Empty<string>() : new[] { tool.Url });
-            if (tool.Sha256.Length != 64 || tool.Sha256.Any(c => !Uri.IsHexDigit(c)) ||
-                tool.DirectoryName is not ("mediamtx" or "ffmpeg") || Path.GetFileName(tool.ArchiveName) != tool.ArchiveName ||
-                sources.Length is 0 or > 8 || !sources.All(IsAllowedSource))
-                throw new InvalidDataException("Provenance native non autorisée.");
-            string archive = Child(root, tool.ArchiveName);
-            if (!File.Exists(archive))
-                await DownloadAsync(http, tool, sources, archive, root, progress, token).ConfigureAwait(false);
-            progress?.Report($"Vérification SHA-256 de {tool.Name}…");
-            await VerifyAsync(archive, tool.Sha256, token).ConfigureAwait(false);
-            string target = Child(root, tool.DirectoryName + "-" + tool.Sha256[..12]);
-            string provenanceFile = Path.Combine(target, ".temhalo-provenance.json");
-            if (!Directory.Exists(target))
+            var results = new Dictionary<string, string>();
+            foreach (var tool in manifest.Tools)
             {
-                string staging = Child(root, "staging-" + Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(staging);
-                try
+                var sources = tool.Urls ?? (tool.Url is null ? Array.Empty<string>() : new[] { tool.Url });
+                if (tool.Sha256.Length != 64 || tool.Sha256.Any(c => !Uri.IsHexDigit(c)) ||
+                    tool.DirectoryName is not ("mediamtx" or "ffmpeg") || Path.GetFileName(tool.ArchiveName) != tool.ArchiveName ||
+                    sources.Length is 0 or > 8 || !sources.All(IsAllowedSource))
+                    throw new InvalidDataException("Provenance native non autorisée.");
+                string target = Child(root, tool.DirectoryName + "-" + tool.Sha256[..12]);
+                string provenanceFile = Path.Combine(target, ".temhalo-provenance.json");
+                if (!Directory.Exists(target))
                 {
-                    var files = new Dictionary<string, string>();
-                    using var zip = ZipFile.OpenRead(archive);
-                    long expanded = 0;
-                    if (zip.Entries.Count > 10000) throw new InvalidDataException("Trop d'entrées dans l'archive native.");
-                    foreach (var entry in zip.Entries)
+                    string archive = Child(root, tool.ArchiveName);
+                    if (!File.Exists(archive))
                     {
-                        token.ThrowIfCancellationRequested();
-                        string name = entry.FullName.Replace('\\', '/');
-                        if (name.StartsWith('/') || name.Contains(':') || ((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000)
-                            throw new InvalidDataException("Chemin natif non autorisé.");
-                        if (tool.ArchiveRoot.Length > 0)
-                        {
-                            if (name == tool.ArchiveRoot + "/") continue;
-                            if (!name.StartsWith(tool.ArchiveRoot + "/", StringComparison.Ordinal)) throw new InvalidDataException("Racine native inattendue.");
-                            name = name[(tool.ArchiveRoot.Length + 1)..];
-                        }
-                        if (name.Length == 0) continue;
-                        string destination = Child(staging, name);
-                        if (name.EndsWith('/')) { Directory.CreateDirectory(destination); continue; }
-                        expanded += entry.Length;
-                        if (expanded > 1024L * 1048576) throw new InvalidDataException("Archive native décompressée trop volumineuse.");
-                        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                        await using (var source = entry.Open())
-                        await using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
-                            await source.CopyToAsync(output, token).ConfigureAwait(false);
-                        files.Add(name, await HashAsync(destination, token).ConfigureAwait(false));
+                        ownedClient ??= client is null ? new HttpClient { Timeout = TimeSpan.FromMinutes(10) } : null;
+                        await DownloadAsync(client ?? ownedClient!, tool, sources, archive, root, progress, token).ConfigureAwait(false);
                     }
-                    if (!File.Exists(Child(staging, tool.Executable))) throw new InvalidDataException("Exécutable absent de l'archive native.");
-                    await File.WriteAllTextAsync(Path.Combine(staging, ".temhalo-provenance.json"),
-                        JsonSerializer.Serialize(new Provenance(tool.Sha256, files)), token).ConfigureAwait(false);
-                    Directory.Move(staging, target);
+                    progress?.Report($"Vérification SHA-256 de {tool.Name}…");
+                    await VerifyAsync(archive, tool.Sha256, token).ConfigureAwait(false);
+                    string staging = Child(root, "staging-" + Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(staging);
+                    try
+                    {
+                        var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        using var zip = ZipFile.OpenRead(archive);
+                        long expanded = 0;
+                        if (zip.Entries.Count > 10000) throw new InvalidDataException("Trop d'entrées dans l'archive native.");
+                        byte[] copyBuffer = new byte[65536];
+                        foreach (var entry in zip.Entries)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            string name = entry.FullName.Replace('\\', '/');
+                            if (name.StartsWith('/') || name.Contains(':') || ((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000)
+                                throw new InvalidDataException("Chemin natif non autorisé.");
+                            if (tool.ArchiveRoot.Length > 0)
+                            {
+                                if (name == tool.ArchiveRoot + "/") continue;
+                                if (!name.StartsWith(tool.ArchiveRoot + "/", StringComparison.Ordinal)) throw new InvalidDataException("Racine native inattendue.");
+                                name = name[(tool.ArchiveRoot.Length + 1)..];
+                            }
+                            if (name.Length == 0) continue;
+                            string destination = Child(staging, name);
+                            if (name.EndsWith('/')) { Directory.CreateDirectory(destination); continue; }
+                            if (entry.Length > 1024L * 1048576) throw new InvalidDataException("Archive native décompressée trop volumineuse.");
+                            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                            await using (var source = entry.Open())
+                            await using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
+                            {
+                                int read;
+                                while ((read = await source.ReadAsync(copyBuffer, token).ConfigureAwait(false)) > 0)
+                                {
+                                    expanded += read;
+                                    if (expanded > 1024L * 1048576) throw new InvalidDataException("Archive native décompressée trop volumineuse.");
+                                    await output.WriteAsync(copyBuffer.AsMemory(0, read), token).ConfigureAwait(false);
+                                }
+                            }
+                            files.Add(name, await HashAsync(destination, token).ConfigureAwait(false));
+                        }
+                        if (!File.Exists(Child(staging, tool.Executable))) throw new InvalidDataException("Exécutable absent de l'archive native.");
+                        await File.WriteAllTextAsync(Path.Combine(staging, ".temhalo-provenance.json"),
+                            JsonSerializer.Serialize(new Provenance(tool.Sha256, files)), token).ConfigureAwait(false);
+                        Directory.Move(staging, target);
+                    }
+                    finally
+                    {
+                        if (Directory.Exists(staging))
+                        {
+                            try { Directory.Delete(staging, recursive: true); }
+                            catch (IOException) { }
+                            catch (UnauthorizedAccessException) { }
+                        }
+                    }
                 }
-                finally { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); }
+                if (!File.Exists(provenanceFile))
+                    throw new InvalidDataException("Provenance native absente. Supprimez le cache des outils pour le reconstruire.");
+                var provenance = JsonSerializer.Deserialize<Provenance>(await File.ReadAllTextAsync(provenanceFile, token).ConfigureAwait(false));
+                if (provenance is null || provenance.ArchiveSha256 != tool.Sha256 || provenance.Files.Count == 0 || !provenance.Files.ContainsKey(tool.Executable))
+                    throw new InvalidDataException("Installation native incomplète. Consultez le guide de réparation du cache.");
+                var expectedFiles = new HashSet<string>(provenance.Files.Keys.Select(k => Path.GetFullPath(Child(target, k))), StringComparer.OrdinalIgnoreCase);
+                string provenanceFullPath = Path.GetFullPath(provenanceFile);
+                foreach (string diskFile in Directory.EnumerateFiles(target, "*", SearchOption.AllDirectories))
+                {
+                    string full = Path.GetFullPath(diskFile);
+                    if (!string.Equals(full, provenanceFullPath, StringComparison.OrdinalIgnoreCase) && !expectedFiles.Contains(full))
+                        throw new InvalidDataException("Fichier inattendu détecté dans le cache des outils natifs. Exécution refusée.");
+                }
+                foreach (var file in provenance.Files) await VerifyAsync(Child(target, file.Key), file.Value, token).ConfigureAwait(false);
+                results.Add(tool.Name, Child(target, tool.Executable));
             }
-            var provenance = JsonSerializer.Deserialize<Provenance>(await File.ReadAllTextAsync(provenanceFile, token).ConfigureAwait(false));
-            if (provenance is null || provenance.ArchiveSha256 != tool.Sha256 || provenance.Files.Count == 0 || !provenance.Files.ContainsKey(tool.Executable))
-                throw new InvalidDataException("Installation native incomplète. Consultez le guide de réparation du cache.");
-            foreach (var file in provenance.Files) await VerifyAsync(Child(target, file.Key), file.Value, token).ConfigureAwait(false);
-            results.Add(tool.Name, Child(target, tool.Executable));
+            progress?.Report("Outils natifs vérifiés. Préparation du relais…");
+            return new(results["MediaMTX"], results["FFmpeg"]);
         }
-        progress?.Report("Outils natifs vérifiés. Préparation du relais…");
-        return new(results["MediaMTX"], results["FFmpeg"]);
+        finally { ownedClient?.Dispose(); }
     }
     private static bool IsAllowedSource(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == "https" && uri.Host == "github.com";
@@ -111,6 +143,8 @@ public sealed class NativeToolProvisioner(string lockFile, string cacheDirectory
             {
                 using var response = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
+                if (response.RequestMessage?.RequestUri is { } finalUri && finalUri.Scheme != Uri.UriSchemeHttps)
+                    throw new InvalidDataException("Redirection non chiffrée refusée pour le téléchargement natif.");
                 await using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
                 {
                     await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
@@ -137,7 +171,12 @@ public sealed class NativeToolProvisioner(string lockFile, string cacheDirectory
                     throw error is InvalidDataException ? new InvalidDataException(message, error) : new HttpRequestException(message, error);
                 }
             }
-            finally { File.Delete(partial); }
+            finally
+            {
+                try { if (File.Exists(partial)) File.Delete(partial); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
         }
     }
     private static string Child(string root, string relative)

@@ -161,7 +161,8 @@ function Invoke-TemhaloPublication {
         if (($localTag -or $remoteCommit) -and ($status -or $currentText -cne $Version -or ($remoteCommit -and $remoteCommit -cne $head))) {
             throw 'Cette version est deja figee par un tag. Reprenez avec ses sources propres, ou choisissez une nouvelle version.'
         }
-        $releases = @(Invoke-ReleaseJson $gh @('api',"repos/$script:Repository/releases?per_page=100"))
+        $releasePages = @(Invoke-ReleaseJson $gh @('api','--paginate','--slurp',"repos/$script:Repository/releases?per_page=100"))
+        $releases = @($releasePages | ForEach-Object { $_ })
         foreach ($release in $releases) {
             if ($release.tag_name -ceq $tag -and -not $release.draft) {
                 Assert-PublicRelease $release $Version
@@ -175,6 +176,10 @@ function Invoke-TemhaloPublication {
         }
         Invoke-ReleaseScript $root 'Test-PublicSource.ps1' @{ IncludeUntracked = $true }
         Write-Host "Version : $currentText -> $Version ; depot : $script:Repository"
+        if ($status) {
+            Write-Host 'Fichiers modifies ou non suivis qui seront inclus dans le commit de publication :'
+            Write-Host $status
+        }
         Write-Host 'Les changements non ignores du projet seront inclus. Aucun arret automatique de Temhalo ou OBS.'
         Write-Host 'Parcours : tests, ZIP, installeur, audit, commit, tag, push atomique, suivi GitHub et verification de la release.'
         if (-not $PSCmdlet.ShouldProcess("$script:Repository / $tag", 'Tester et publier les changements du projet')) { return }

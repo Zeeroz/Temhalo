@@ -102,6 +102,7 @@ public sealed class UpdateTests
             byte[] damaged = (byte[])InstallerBytes.Clone(); damaged[^1] ^= 1;
             await File.WriteAllBytesAsync(update.FilePath, damaged);
             await Assert.ThrowsAsync<InvalidDataException>(() => GitHubUpdateService.VerifyAsync(update, default));
+            await Assert.ThrowsAsync<InvalidDataException>(() => GitHubUpdateService.VerifyAsync(update with { FilePath = Path.Combine(folder, "other.exe") }, default));
         }
         finally { DeleteTestFiles(folder); }
     }

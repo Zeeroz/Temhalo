@@ -42,13 +42,13 @@ export class TemhaloClient {
     clearTimeout(this.#timer); this.#timer = null;
     if (this.#active) { this.#timer = setTimeout(() => void this.#connect(), this.#retry); this.#timer.unref?.(); }
   }
-  #disconnect(socket, denied = false) {
+  #disconnect(socket, denied = false, customMessage = null) {
     if (socket && socket !== this.#socket) return;
     const previous = this.#socket; this.#socket = null;
     this.#generation++; clearTimeout(this.#handshake); this.#handshake = null;
     previous?.destroy(); this.#drop(); this.state = null;
     this.status = denied ? 'unauthorized' : 'offline';
-    this.message = denied ? 'Lancez Temhalo et Stream Deck avec le même compte Windows et le même niveau de droits.' : OFFLINE;
+    this.message = customMessage ?? (denied ? 'Lancez Temhalo et Stream Deck avec le même compte Windows et le même niveau de droits.' : OFFLINE);
     this.#emit(); this.#schedule();
   }
   setActive(active) {
@@ -91,7 +91,13 @@ export class TemhaloClient {
             }
           } catch { this.#disconnect(socket); }
         });
-      } catch { if (generation === this.#generation) this.#disconnect(null); }
+      } catch (error) {
+        if (generation === this.#generation) {
+          const reason = !this.#path && error instanceof Error && error.message !== OFFLINE
+            ? 'Impossible d’identifier le compte Windows courant (whoami).' : null;
+          this.#disconnect(null, false, reason);
+        }
+      }
     })();
     this.#connecting = connecting;
     try { await connecting; } finally { if (this.#connecting === connecting) this.#connecting = null; }

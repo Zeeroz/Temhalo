@@ -6,7 +6,7 @@ namespace Temhalo.App;
 
 public sealed partial class MainWindow : Window
 {
-    private bool _closing, _closed;
+    private bool _closing, _closed, _installerClosing;
     private readonly Windows.UI.ViewManagement.AccessibilitySettings _accessibility = new();
     private readonly DispatcherTimer _themeMonitor = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool _lastContrast;
@@ -19,16 +19,19 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         if (validation) Title = "Temhalo — Validation";
         Dashboard.AttachWindow(WinRT.Interop.WindowNative.GetWindowHandle(this));
-        Dashboard.UpdateInstallerStarted += Close;
+        Dashboard.UpdateInstallerStarted += OnUpdateInstallerStarted;
         AppWindow.Resize(InitialSize());
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Brand", "temhalo.ico"));
         UpdateTitleBar();
         // AccessibilitySettings event subscription can require CoreWindow in an unpackaged host.
         // A lightweight UI timer observes changes without relying on that unavailable event source.
-        _themeMonitor.Tick += (_, _) => { if (_lastContrast != _accessibility.HighContrast) UpdateTitleBar(); };
+        _themeMonitor.Tick += ThemeMonitorTick;
         _themeMonitor.Start();
         AppWindow.Closing += Closing;
     }
+
+    private void OnUpdateInstallerStarted() { _installerClosing = true; Close(); }
+    private void ThemeMonitorTick(object? sender, object e) { if (_lastContrast != _accessibility.HighContrast) UpdateTitleBar(); }
 
     private void UpdateTitleBar()
     {
@@ -67,9 +70,27 @@ public sealed partial class MainWindow : Window
         args.Cancel = true;
         if (_closing) return;
         _closing = true;
-        await Dashboard.ShutdownAsync();
-        _themeMonitor.Stop();
-        _closed = true;
-        Close();
+        try
+        {
+            if (!_installerClosing && Dashboard.IsRelayActive && !await Dashboard.ConfirmCloseWhileLiveAsync())
+            {
+                _closing = false;
+                return;
+            }
+            await Dashboard.ShutdownAsync();
+        }
+        catch { /* Always allow the window to close after best-effort shutdown. */ }
+        finally
+        {
+            if (_closing)
+            {
+                _themeMonitor.Stop();
+                _themeMonitor.Tick -= ThemeMonitorTick;
+                Dashboard.UpdateInstallerStarted -= OnUpdateInstallerStarted;
+                AppWindow.Closing -= Closing;
+                _closed = true;
+                Close();
+            }
+        }
     }
 }

@@ -1,3 +1,4 @@
+﻿#Requires -Version 7.0
 [CmdletBinding()]
 param([switch]$SkipPublish)
 Set-StrictMode -Version Latest
@@ -30,7 +31,7 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $publishRoot 'Temhalo.App.exe'))) { throw 'Exécutable publié absent.' }
     $runtime = Get-Content -LiteralPath (Join-Path $publishRoot 'Temhalo.App.runtimeconfig.json') -Raw | ConvertFrom-Json
     if (-not $runtime.runtimeOptions.includedFrameworks -or $runtime.runtimeOptions.PSObject.Properties.Name -contains 'frameworks') { throw 'Le runtime .NET doit être inclus.' }
-    foreach ($required in 'coreclr.dll','hostfxr.dll','Microsoft.UI.Xaml.dll','Microsoft.AspNetCore.Server.Kestrel.Core.dll','Assets\Brand\temhalo.ico','Temhalo.App.pri','MainWindow.xbf','Views\DashboardPage.xbf','Styles\Colors.xbf','Styles\Controls.xbf') {
+    foreach ($required in 'coreclr.dll','hostfxr.dll','Microsoft.UI.Xaml.dll','Assets\Brand\temhalo.ico','Temhalo.App.pri','MainWindow.xbf','Views\DashboardPage.xbf','Styles\Colors.xbf','Styles\Controls.xbf') {
         if (-not (Test-Path -LiteralPath (Join-Path $publishRoot $required))) { throw "Dépendance autonome absente : $required" }
     }
     [void][IO.Directory]::CreateDirectory($package)
@@ -61,7 +62,11 @@ try {
     $packageFolders = @($assets.packageFolders.PSObject.Properties.Name)
     $libraries = @($assets.libraries.PSObject.Properties | Where-Object { $_.Value.type -eq 'package' } | ForEach-Object { $_.Name })
     foreach ($framework in $runtime.runtimeOptions.includedFrameworks) {
-        $runtimePackage = if ($framework.name -eq 'Microsoft.NETCore.App') { 'microsoft.netcore.app.runtime.win-x64' } else { 'microsoft.aspnetcore.app.runtime.win-x64' }
+        $runtimePackage = switch ($framework.name) {
+            'Microsoft.NETCore.App' { 'microsoft.netcore.app.runtime.win-x64' }
+            'Microsoft.AspNetCore.App' { 'microsoft.aspnetcore.app.runtime.win-x64' }
+            default { throw "Framework autonome inattendu : $($framework.name)" }
+        }
         $libraries += "$runtimePackage/$($framework.version)"
     }
     foreach ($identity in @($libraries | Sort-Object -Unique)) {

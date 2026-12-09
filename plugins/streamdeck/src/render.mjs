@@ -65,15 +65,13 @@ export function keySvg(view, size = 144) {
     const unit = !unavailable && !busy ? `<tspan font-size="27" fill="#B4C1CF" dx="3">s</tspan>` : '';
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 144 144" role="img"><title>${escape(top)} — ${escape(value)} — ${escape(bottom)}</title><rect x="1" y="1" width="142" height="142" rx="8" fill="${COLORS.surface}" stroke="${border}" stroke-width="2"/><g fill="none" stroke="${accent}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">${COMMAND_GLYPHS[kind]}</g><text x="72" y="122" text-anchor="middle" fill="${unavailable ? COLORS.muted : COLORS.text}" font-family="Segoe UI,Arial,sans-serif" font-size="${fontSize}" font-weight="600"><tspan>${escape(label)}</tspan>${unit}</text></svg>`;
   }
-  const direct = kind === 'direct', readonly = ['delay', 'status', 'dial'].includes(kind);
-  const digits = seconds ? seconds[1] + seconds[2] : value;
+  const readonly = ['delay', 'status', 'dial'].includes(kind);
+  const digits = seconds ? seconds[2] : value;
   const fontSize = digits.length > 5 ? 36 : digits.length > 3 ? 46 : digits.length > 2 ? 75 : 92;
   const unavailable = value === '—' && ['HORS LIGNE', 'CONNEXION'].includes(bottom);
   const busy = bottom === 'TEMHALO OCCUPÉ';
-  const footer = unavailable ? bottom : busy ? 'OCCUPÉ' : direct ? 'DIRECT' : kind === 'protection' ? 'PROTECTION' : kind === 'status' ? top : readonly ? bottom : seconds ? 's' : bottom;
-  const footerSize = footer.length > 12 ? 15 : footer.length > 7 ? 18 : footer === 's' ? 26 : 22;
-  const signColor = seconds?.[1] === '−' ? COLORS.lavender : COLORS.mint;
-  const main = seconds?.[1] ? `<tspan fill="${signColor}">${escape(seconds[1])}</tspan>${seconds[2]}` : escape(digits);
-  // Monitoring keys retain distinct measured/target values and availability.
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 144 144" role="img"><title>${escape(top)} — ${escape(value)} — ${escape(bottom)}</title><rect x="1" y="1" width="142" height="142" rx="12" fill="${COLORS.canvas}" stroke="${color === COLORS.warning ? COLORS.warning : '#34414D'}" stroke-width="2"/><g text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-weight="600"><text x="72" y="99" fill="${direct && !unavailable ? COLORS.mint : unavailable ? COLORS.muted : COLORS.text}" font-size="${fontSize}" letter-spacing="-2">${main}</text><text x="72" y="128" fill="${busy ? COLORS.warning : direct && !unavailable ? COLORS.mint : '#B4C1CF'}" font-size="${footerSize}" letter-spacing="${direct && !unavailable ? 1 : 0}">${escape(footer)}</text></g></svg>`;
+  const footer = unavailable ? bottom : busy ? 'OCCUPÉ' : kind === 'protection' ? 'PROTECTION' : kind === 'status' ? top : readonly ? bottom : bottom;
+  const footerSize = footer.length > 12 ? 15 : footer.length > 7 ? 18 : 22;
+  // Monitoring and protection keys retain distinct measured/target values and availability.
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 144 144" role="img"><title>${escape(top)} — ${escape(value)} — ${escape(bottom)}</title><rect x="1" y="1" width="142" height="142" rx="12" fill="${COLORS.canvas}" stroke="${color === COLORS.warning ? COLORS.warning : '#34414D'}" stroke-width="2"/><g text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-weight="600"><text x="72" y="99" fill="${unavailable ? COLORS.muted : COLORS.text}" font-size="${fontSize}" letter-spacing="-2">${escape(digits)}</text><text x="72" y="128" fill="${busy ? COLORS.warning : '#B4C1CF'}" font-size="${footerSize}">${escape(footer)}</text></g></svg>`;
 }

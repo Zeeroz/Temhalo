@@ -23,9 +23,25 @@ public sealed class FlvTag : IDisposable
         => (Type, Timestamp, ArrivalMilliseconds, Payload, _budget) = (type, timestamp, arrival, payload, budget);
 
     /// <summary>Acquire one owned reference; pair it with Dispose. Call only while already owning a reference.</summary>
-    public FlvTag Retain() { Interlocked.Increment(ref _references); return this; }
+    public FlvTag Retain()
+    {
+        while (true)
+        {
+            int current = Volatile.Read(ref _references);
+            if (current <= 0) throw new ObjectDisposedException(nameof(FlvTag));
+            if (Interlocked.CompareExchange(ref _references, current + 1, current) == current) return this;
+        }
+    }
+
     public void Dispose()
     {
-        if (Interlocked.Decrement(ref _references) == 0) _budget.Release(Payload.Length + AllocationOverhead);
+        while (true)
+        {
+            int current = Volatile.Read(ref _references);
+            if (current <= 0) return;
+            if (Interlocked.CompareExchange(ref _references, current - 1, current) != current) continue;
+            if (current == 1) _budget.Release(Payload.Length + AllocationOverhead);
+            return;
+        }
     }
 }

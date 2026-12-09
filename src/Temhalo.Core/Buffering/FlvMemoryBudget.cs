@@ -37,5 +37,14 @@ public sealed class FlvMemoryBudget
         }
     }
 
-    internal void Release(long bytes) => Interlocked.Add(ref _used, -bytes);
+    internal void Release(long bytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(bytes);
+        while (true)
+        {
+            long current = UsedBytes;
+            long next = Math.Max(0, current - bytes);
+            if (Interlocked.CompareExchange(ref _used, next, current) == current) return;
+        }
+    }
 }

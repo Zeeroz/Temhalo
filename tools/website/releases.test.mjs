@@ -98,6 +98,8 @@ test('the real HTML template follows a future preview without any manual link ed
   assert.ok(html.includes('href="https://github.com/Zeeroz/Temhalo/releases/download/v0.7.0-preview.7/Temhalo-0.7.0-preview.7-Setup-x64.exe"'));
   assert.ok(html.includes('Temhalo-0.7.0-preview.7-win-x64.zip'));
   assert.ok(html.includes('href="https://github.com/Zeeroz/Temhalo/releases/tag/v0.7.0-preview.7"'));
+  assert.ok(html.includes('a'.repeat(64)));
+  assert.ok(html.includes('1 Ko'));
   assert.ok(html.includes('Version preview'));
   assert.ok(!html.includes('0.7.0-preview.6'));
   assert.ok(!html.includes('{{'));

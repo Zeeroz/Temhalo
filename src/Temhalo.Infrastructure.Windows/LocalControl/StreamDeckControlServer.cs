@@ -55,15 +55,25 @@ public sealed class StreamDeckControlServer : IAsyncDisposable
         try
         {
             PublishState();
-            var first = CreatePipe();
+            var first = CreatePipe(firstInstance: true);
             _listener = AcceptAsync(first); _heartbeat = HeartbeatAsync();
         }
         catch { _instance.Release(); _instance.Dispose(); _instance = null; throw; }
         return Task.CompletedTask;
     }
 
-    private NamedPipeServerStream CreatePipe() => new(PipeName, PipeDirection.InOut, 8,
-        PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, 4096, 4096);
+    private NamedPipeServerStream CreatePipe(bool firstInstance = false)
+    {
+        var options = PipeOptions.Asynchronous;
+        if (firstInstance) options |= PipeOptions.FirstPipeInstance;
+        var security = new PipeSecurity();
+        if (WindowsIdentity.GetCurrent().User is { } userSid)
+            security.AddAccessRule(new PipeAccessRule(userSid, PipeAccessRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
+        security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null),
+            PipeAccessRights.FullControl, System.Security.AccessControl.AccessControlType.Deny));
+        return NamedPipeServerStreamAcl.Create(PipeName, PipeDirection.InOut, 8,
+            PipeTransmissionMode.Byte, options, 4096, 4096, security);
+    }
 
     // Called by the application's state owner, independently of media buffers.
     public void PublishState()
@@ -75,30 +85,47 @@ public sealed class StreamDeckControlServer : IAsyncDisposable
             relay = _relayState(),
             outputs = state.Outputs.Select(output => new { output.Ready, output.Reconnecting }).ToArray()
         }});
-        if (Volatile.Read(ref _latest).Bytes.AsSpan().SequenceEqual(bytes)) return;
-        var snapshot = new Snapshot(Interlocked.Increment(ref _revision), bytes);
-        Volatile.Write(ref _latest, snapshot);
+        Snapshot snapshot;
+        while (true)
+        {
+            var previous = Volatile.Read(ref _latest);
+            if (previous.Bytes.AsSpan().SequenceEqual(bytes)) return;
+            snapshot = new Snapshot(Interlocked.Increment(ref _revision), bytes);
+            if (snapshot.Revision > previous.Revision &&
+                ReferenceEquals(Interlocked.CompareExchange(ref _latest, snapshot, previous), previous))
+                break;
+        }
         foreach (var client in _clients.Values) if (client.Ready) client.SetState(snapshot);
     }
 
     private async Task AcceptAsync(NamedPipeServerStream first)
     {
         NamedPipeServerStream? waiting = first;
+        int consecutiveErrors = 0;
         try
         {
             while (!_stop.IsCancellationRequested)
             {
                 while (_clients.Count >= 4) await Task.Delay(100, _stop.Token).ConfigureAwait(false);
-                waiting ??= CreatePipe();
-                await waiting.WaitForConnectionAsync(_stop.Token).ConfigureAwait(false);
-                long id = Interlocked.Increment(ref _clientId);
-                var connection = new Connection(waiting, _stop.Token); waiting = null;
-                _clients[id] = connection;
-                connection.Completion = ServeAsync(id, connection);
+                try
+                {
+                    waiting ??= CreatePipe();
+                    await waiting.WaitForConnectionAsync(_stop.Token).ConfigureAwait(false);
+                    consecutiveErrors = 0;
+                    long id = Interlocked.Increment(ref _clientId);
+                    var connection = new Connection(waiting, _stop.Token); waiting = null;
+                    _clients[id] = connection;
+                    connection.Completion = ServeAsync(id, connection);
+                }
+                catch (IOException) when (!_stop.IsCancellationRequested)
+                {
+                    if (waiting is not null) { await waiting.DisposeAsync().ConfigureAwait(false); waiting = null; }
+                    if (++consecutiveErrors >= 10) break;
+                    await Task.Delay(100, _stop.Token).ConfigureAwait(false);
+                }
             }
         }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
-        catch (IOException) { /* The channel status in the application reports failure. */ }
         finally { if (waiting is not null) await waiting.DisposeAsync().ConfigureAwait(false); }
     }
 
@@ -153,6 +180,7 @@ public sealed class StreamDeckControlServer : IAsyncDisposable
                         deadline.CancelAfter(TimeSpan.FromMilliseconds(expires - now));
                         try { result = await _command(command!, deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false); }
                         catch (OperationCanceledException) { result = new(false, _state().TargetSeconds, "Commande non confirmée. Vérifiez la cible."); }
+                        catch (Exception) { result = new(false, _state().TargetSeconds, "Commande refusée par Temhalo."); }
                     }
                 }
                 await client.ReplyAsync(Frame(new { type = "result", id = requestId, result })).ConfigureAwait(false);

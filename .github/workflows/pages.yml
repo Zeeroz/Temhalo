@@ -7,6 +7,11 @@ on:
       - 'website/**'
       - 'tools/website/**'
       - '.github/workflows/pages.yml'
+  pull_request:
+    paths:
+      - 'website/**'
+      - 'tools/website/**'
+      - '.github/workflows/pages.yml'
   release:
     types: [published, edited, deleted]
   # Releases published with GITHUB_TOKEN do not emit another Actions run for
@@ -24,6 +29,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Vérifier les fichiers et tests du site
+        run: |
+          node --check website/app.js
+          node --test tools/website/releases.test.mjs
+          test -s website/index.html
+          test -s website/styles.css
+          test -f website/assets/temhalo-logo.svg
+
   request-deployment:
     if: github.repository == 'Zeeroz/Temhalo' && github.event_name == 'release'
     runs-on: ubuntu-latest
@@ -41,12 +65,12 @@ jobs:
   deploy:
     if: >-
       github.repository == 'Zeeroz/Temhalo' && github.ref == 'refs/heads/main' &&
-      github.event_name != 'release' &&
+      github.event_name != 'release' && github.event_name != 'pull_request' &&
       (github.event_name != 'workflow_run' ||
        (github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
-        (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
-        (github.event.workflow_run.head_branch == 'main' || startsWith(github.event.workflow_run.head_branch, 'v'))))
+        ((github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'v')) ||
+         github.event.workflow_run.event == 'workflow_dispatch')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

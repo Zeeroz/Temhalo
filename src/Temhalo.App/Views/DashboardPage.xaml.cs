@@ -1,6 +1,5 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
-using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -48,10 +47,16 @@ public sealed partial class DashboardPage : Page
         Loaded += async (_, _) =>
         {
             UpdateLayoutState(); _refresh.Start(); Refresh();
-            if (!_settingsLoaded) { _settingsLoaded = true; await InitializeSettingsAsync(); InitializeUpdates(); }
+            if (!_settingsLoaded)
+            {
+                _settingsLoaded = true;
+                try { await InitializeSettingsAsync(); InitializeUpdates(); }
+                catch (Exception ex) { ShowError(SecretRedactor.Shared.Redact(ex.Message)); }
+            }
         };
     }
 
+    public bool IsRelayActive => _session.Running || _starting;
     public void AttachWindow(nint handle) => _windowHandle = handle;
 
     private async Task InitializeSettingsAsync()
@@ -126,10 +131,14 @@ public sealed partial class DashboardPage : Page
         var state = ReadRelayControlState();
         if (!(state.CanStart || state.CanStop)) return;
         bool start = !_session.Running;
-        if (!start && !await ConfirmStopAsync()) return;
-        state = ReadRelayControlState();
-        if (!(start ? state.CanStart : state.CanStop)) return;
-        await (_relayOperationTask = ChangeRelayRunningAsync(start));
+        try
+        {
+            if (!start && !await ConfirmStopAsync()) return;
+            state = ReadRelayControlState();
+            if (!(start ? state.CanStart : state.CanStop)) return;
+            await (_relayOperationTask = ChangeRelayRunningAsync(start));
+        }
+        catch (Exception ex) { ShowError(SecretRedactor.Shared.Redact(ex.Message)); }
     }
 
     private async Task ChangeRelayRunningAsync(bool start)
@@ -148,16 +157,17 @@ public sealed partial class DashboardPage : Page
             _starting = true; Vm.CanEdit = false; StartStopButton.IsEnabled = false; Notice.IsOpen = false;
             _setupGuiding = false; Navigate("direct");
             Refresh();
-            if (!double.IsFinite(MemoryLimit.Value) || MemoryLimit.Value is < 1 or > 4096 || Math.Truncate(MemoryLimit.Value) != MemoryLimit.Value)
-                throw new ArgumentException("La limite mémoire doit être un entier de 1 à 4096 Mio.");
+            int memoryMiB = _settings.MemoryLimitMiB;
+            if (memoryMiB is < 1 or > 4096)
+                throw new ArgumentException("La limite mémoire doit être un entier de 1 à 4096 MiB.");
             using var preparation = CancellationTokenSource.CreateLinkedTokenSource(_accountLifetime.Token);
             _relayStartCancellation = preparation;
             preparation.CancelAfter(TimeSpan.FromMinutes(2));
             _accountPreparationTask = ReadOutputsAsync(preparation.Token);
             var outputs = await _accountPreparationTask;
-            await _session.StartAsync(Vm.TargetSeconds, checked((long)MemoryLimit.Value * 1048576), outputs, _accountLifetime.Token, preparation.Token);
-            OutputTitle.Text = $"Sorties · {outputs.Count} destination(s)";
-            OutputDetail.Text = "RTMP / RTMPS · passthrough";
+            await _session.StartAsync(Vm.TargetSeconds, checked((long)memoryMiB * 1048576), outputs, _accountLifetime.Token, preparation.Token);
+            OutputTitle.Text = $"Sortie · {outputs.Count} destination(s)";
+            OutputDetail.Text = "RTMP / RTMPS · copie du flux";
             _shownError = null;
         }
         catch (Temhalo.Infrastructure.Windows.Accounts.AccountConnectionException ex) { ShowError(ex.Message); }
@@ -178,12 +188,12 @@ public sealed partial class DashboardPage : Page
         Vm.ConfiguredMemoryLimitMiB = _settings.MemoryLimitMiB;
         Vm.Refresh(snapshot?.Delay, _session.Running, _session.Stopping, snapshot?.IngestConnected == true,
             snapshot?.OutputReady == true, _session.Network, snapshot?.State ?? "Stopped", snapshot?.Attempt ?? 0,
-            snapshot?.BytesTransferred ?? 0, _session.ElapsedSeconds, _session.LiveDuration);
+            snapshot?.BytesTransferred ?? 0, _session.ElapsedSeconds, _session.LiveDuration, starting: _starting);
         RefreshDestinationStates(snapshot);
-        if (_starting) Vm.CanEdit = false;
         DestinationFields.IsEnabled = !_session.Running && !_starting && !_settingsBusy && !_accountMaintenance;
         var relayControl = ReadRelayControlState();
-        StartStopButton.IsEnabled = relayControl.CanStart || relayControl.CanStop;
+        bool canConfigure = !_closed && !_shuttingDown && !_settingsBusy && !_starting && !_relayStopping && !_session.Stopping && !_dialogOpen && !_accountMaintenance && !_installingUpdate && !_session.Running && !HasPreparedOutput();
+        StartStopButton.IsEnabled = relayControl.CanStart || relayControl.CanStop || canConfigure;
         ObsAcknowledged.IsEnabled = !_settingsBusy && !_starting;
         RefreshSetup(); MaintainTwitchAccounts();
         StartStopButton.Content = _starting ? "Démarrage…" : _relayStopping || _session.Stopping ? "Vidange en cours…" :
@@ -196,7 +206,8 @@ public sealed partial class DashboardPage : Page
         if (SettingsView.Visibility == Visibility.Visible && JournalExpander.IsExpanded) RateChart.Update(Vm.Rates.Points);
         RefreshDirect(snapshot);
         ReserveValue.Text = $"{snapshot?.Delay?.BufferedTags ?? 0:N0} tags FLV";
-        ReconnectValue.Text = (snapshot?.Outputs is { Count: > 1 } outputs ? outputs.Sum(output => Math.Max(0, output.Attempt - 1)) : snapshot?.Delay?.OutputReconnections ?? 0).ToString();
+        long reconnects = snapshot?.Outputs is { Count: > 1 } outputs ? outputs.Sum(output => Math.Max(0, output.Attempt - 1)) : snapshot?.Delay?.OutputReconnections ?? 0;
+        ReconnectValue.Text = $"{reconnects:N0}";
         SkippedValue.Text = $"{(snapshot?.Delay?.SkippedMediaTags ?? 0) + (snapshot?.Outputs?.Sum(output => output.SkippedTags) ?? 0):N0} tags FLV";
         PublishStreamDeckState(); RefreshStreamDeckStatus();
         while (_session.TryReadEvent(out string? value))
@@ -226,19 +237,31 @@ public sealed partial class DashboardPage : Page
     public async Task ShutdownAsync()
     {
         _shuttingDown = true; PublishStreamDeckState();
-        _updateLifetime.Cancel(); _updateCancellation?.Cancel();
-        if (_updateTask is { } updateTask) await updateTask;
+        try { _updateLifetime.Cancel(); _updateCancellation?.Cancel(); } catch (ObjectDisposedException) { }
+        if (_updateTask is { } updateTask)
+            try { await updateTask; } catch { }
         _updateHttp.Dispose();
-        _activeEditor?.Close(); _accountLifetime.Cancel();
-        if (_accountMaintenanceTask is { } maintenance) await maintenance;
+        _updateLifetime.Dispose();
+        CancelEditor();
+        try { _accountLifetime.Cancel(); } catch (ObjectDisposedException) { }
+        if (_accountMaintenanceTask is { } maintenance)
+            try { await maintenance; } catch { }
         if (_accountPreparationTask is { IsCompleted: false } preparation)
-            try { await preparation; } catch (Exception ex) when (ex is OperationCanceledException || Controls.PlatformEditor.IsConnectionError(ex)) { }
-        await _relayOperationTask;
-        await StopStreamDeckAsync();
-        var stop = _session.StopAsync(); Refresh();
-        await stop;
+            try { await preparation; } catch { }
+        try { await _relayOperationTask; } catch { }
+        try { await StopStreamDeckAsync(); } catch { }
+        try
+        {
+            var stop = _session.StopAsync(); Refresh();
+            await stop;
+        }
+        catch { }
         _refresh.Stop(); _closed = true;
         _destinations.Clear();
-        await _session.DisposeAsync();
+        _accountHttp.Dispose();
+        _accountLifetime.Dispose();
+        _settingsSaveGate.Dispose();
+        _settingsStore.Dispose();
+        try { await _session.DisposeAsync(); } catch { }
     }
 }

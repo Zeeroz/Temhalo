@@ -255,6 +255,13 @@ Function .onInit
     ${EndIf}
   ${EndIf}
   Call ValidateInstallDirectory
+  ClearErrors
+  ReadRegDWORD $0 HKCU "${UNINSTALL_KEY}" "CreateDesktopShortcut"
+  ${IfNot} ${Errors}
+    ${If} $0 == 0
+      SectionSetFlags ${SEC_DESKTOP} 0
+    ${EndIf}
+  ${EndIf}
   Call ConfigureStreamDeckComponent
 FunctionEnd
 
@@ -375,6 +382,9 @@ Function ConfigureStreamDeckComponent
 FunctionEnd
 
 Function .onInstSuccess
+  SectionGetFlags ${SEC_DESKTOP} $0
+  IntOp $0 $0 & ${SF_SELECTED}
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "CreateDesktopShortcut" $0
   ; Silent installations never open another application or alter this choice.
   !ifdef TEST_ROOT
     ${If} $TestStreamDeckUi == "1"

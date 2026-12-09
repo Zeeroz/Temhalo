@@ -13,25 +13,34 @@ public partial class FlvDelayMediaTransfer
     {
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(token);
         Task due = _clock.DelayUntilAsync(deadline, wait.Token);
-        Task available = ring.WaitForChangeAsync(wait.Token);
-        await Task.WhenAny(due, changed.WaitAsync(wait.Token), available).ConfigureAwait(false);
+        Task controlChanged = changed.WaitAsync(wait.Token);
+        Task memoryWake = ring.WaitForMemoryRequestAsync(() => Volatile.Read(ref _memoryRequest) is not null, wait.Token);
+        await Task.WhenAny(due, controlChanged, memoryWake).ConfigureAwait(false);
         wait.Cancel();
-        try { await due.ConfigureAwait(false); }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
-        try { await available.ConfigureAwait(false); }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+        await ObserveWaitAsync(due, token).ConfigureAwait(false);
+        await ObserveWaitAsync(controlChanged, token).ConfigureAwait(false);
+        await ObserveWaitAsync(memoryWake, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
     }
 
-    private static async Task WaitForWorkAsync(SpscFlvRing ring, Task changed, CancellationToken token)
+    private async Task WaitForWorkAsync(SpscFlvRing ring, Task changed, CancellationToken token)
     {
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(token);
-        Task available = ring.WaitForChangeAsync(wait.Token);
-        await Task.WhenAny(available, changed.WaitAsync(wait.Token)).ConfigureAwait(false);
+        Task available = ring.WaitForDataAsync(wait.Token);
+        Task controlChanged = changed.WaitAsync(wait.Token);
+        Task memoryWake = ring.WaitForMemoryRequestAsync(() => Volatile.Read(ref _memoryRequest) is not null, wait.Token);
+        await Task.WhenAny(available, controlChanged, memoryWake).ConfigureAwait(false);
         wait.Cancel();
-        try { await available.ConfigureAwait(false); }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+        await ObserveWaitAsync(available, token).ConfigureAwait(false);
+        await ObserveWaitAsync(controlChanged, token).ConfigureAwait(false);
+        await ObserveWaitAsync(memoryWake, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
+    }
+
+    private static async Task ObserveWaitAsync(Task task, CancellationToken outerToken)
+    {
+        try { await task.ConfigureAwait(false); }
+        catch (OperationCanceledException) when (!outerToken.IsCancellationRequested) { }
     }
 
     private async Task<(FlvTag? Tag, bool Historical)> SeekAsync(FlvTag? pending, bool historical, SpscFlvRing ring, CancellationToken token)
@@ -51,7 +60,8 @@ public partial class FlvDelayMediaTransfer
         }
         try
         {
-            long historyStart = _replayPosition.HasValue ? _replayPosition.Value - (historical && pending is not null ? 1 : 0) : _history?.Tail ?? 0;
+            long rawHistoryStart = _replayPosition.HasValue ? _replayPosition.Value - (historical && pending is not null ? 1 : 0) : _history?.Tail ?? 0;
+            long historyStart = _history is not null ? Math.Max(_history.Head, rawHistoryStart) : 0;
             if (_history?.FindKeyframe(cutoff, historyStart) is { } candidate)
             {
                 if (_history.At(candidate).Tag.ArrivalMilliseconds <= cutoff) before = (true, candidate);
@@ -83,7 +93,7 @@ public partial class FlvDelayMediaTransfer
             var selected = before ?? after ?? (false, tail);
             if (selected.Item1)
             {
-                if (pending is not null && !historical) { _livePending = pending; pending = null; }
+                if (pending is not null && !historical) { Volatile.Write(ref _livePending, pending); pending = null; }
                 pending?.Dispose(); pending = null;
                 RestoreReplay(selected.Item2);
                 return (ReadReplay(), true);
@@ -101,7 +111,7 @@ public partial class FlvDelayMediaTransfer
                     using (skipped) await ProcessTagAsync(skipped, token, discardOnly: true).ConfigureAwait(false);
                     token.ThrowIfCancellationRequested();
                 }
-                pending = _livePending; _livePending = null;
+                pending = Interlocked.Exchange(ref _livePending, null);
             }
             _replayPosition = null;
             if (pending is not null && selected.Item2 == pendingPosition)
@@ -141,7 +151,7 @@ public partial class FlvDelayMediaTransfer
             }
             return false;
         }
-        if (tag.Payload.Length < 5 || (tag.Payload.Span[0] & 15) != 7)
+        if (tag.Payload.Length < 5 || (tag.Payload.Span[0] & 15) != 7 || (tag.Payload.Span[0] >> 4) is not (1 or 2))
             throw new InvalidDataException("Piste AVC invalide pendant la recherche d'IDR.");
         if (tag.Payload.Span[1] == 0)
         { lengthSize = AvcAacInspector.ValidateAvcConfiguration(tag.Payload.Span); hasAvc = true; return false; }

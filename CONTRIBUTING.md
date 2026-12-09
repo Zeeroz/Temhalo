@@ -1,6 +1,6 @@
 # Contribuer à Temhalo
 
-Ouvrez une issue pour décrire un problème reproductible ou discuter d’une évolution, puis une pull request ciblée. N’incluez jamais de clé de stream, jeton OAuth, fichier DPAPI ni lien privé d’overlay/dock dans une issue ou une capture.
+Ouvrez une issue pour décrire un problème reproductible ou discuter d’une évolution, puis une pull request ciblée. N’incluez jamais de clé de stream, jeton OAuth ou fichier DPAPI dans une issue ou une capture.
 
 Utilisez Windows x64 et le SDK fixé par `global.json`. Le guide de compilation est dans [README.md](README.md). Restaurez en mode verrouillé, compilez en Release x64 et lancez les tests avant une pull request. Les dépendances NuGet sont centralisées dans `Directory.Packages.props` ; mettez à jour les fichiers `packages.lock.json` si vous changez une dépendance.
 

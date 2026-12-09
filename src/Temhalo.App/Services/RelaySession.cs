@@ -22,11 +22,12 @@ internal sealed class RelaySession : IAsyncDisposable
     private CancellationTokenSource? _cancellation;
     private Logger? _log;
     private ILoggerFactory? _factory;
-    private string? _error;
+    private string? _error, _lastAction;
     private bool _wasConnected;
     private bool _bufferWarning;
     private long _observedReplays;
     private string? _phase;
+    private readonly object _clockGate = new();
     private readonly Stopwatch _elapsed = new(), _live = new();
     public bool Running => _run is { IsCompleted: false };
     public bool Stopping => Running && _cancellation is { IsCancellationRequested: true };
@@ -34,9 +35,9 @@ internal sealed class RelaySession : IAsyncDisposable
     public string? DirectoryPath { get; private set; }
     public string LogsDirectoryPath { get; } = Path.Combine(AppStorage.DataDirectory, "logs");
     public string? Error => Volatile.Read(ref _error);
-    public string? LastAction { get; private set; }
-    public double ElapsedSeconds => _elapsed.Elapsed.TotalSeconds;
-    public TimeSpan LiveDuration => _live.Elapsed;
+    public string? LastAction { get => Volatile.Read(ref _lastAction); private set => Volatile.Write(ref _lastAction, value); }
+    public double ElapsedSeconds { get { lock (_clockGate) return _elapsed.Elapsed.TotalSeconds; } }
+    public TimeSpan LiveDuration { get { lock (_clockGate) return _live.Elapsed; } }
     public LocalRelaySnapshot? Snapshot => _supervisor?.Snapshot;
     public bool TryReadEvent(out string? value) => _events.TryDequeue(out value);
     public RelaySession()
@@ -100,7 +101,7 @@ internal sealed class RelaySession : IAsyncDisposable
         };
         _supervisor = new LocalRelaySupervisor(options, _factory!.CreateLogger<LocalRelaySupervisor>());
         LastAction = "Relais démarré. En attente de la publication OBS.";
-        _live.Reset(); _elapsed.Restart();
+        lock (_clockGate) { _live.Reset(); _elapsed.Restart(); }
         _wasConnected = false;
         _bufferWarning = false; _phase = null; _observedReplays = 0;
         var supervisor = _supervisor;
@@ -117,7 +118,7 @@ internal sealed class RelaySession : IAsyncDisposable
             LastAction = "Relais arrêté : " + error;
             _log?.Error("Session interrompue : {Reason}", error);
         }
-        finally { _live.Stop(); _elapsed.Stop(); }
+        finally { lock (_clockGate) { _live.Stop(); _elapsed.Stop(); } }
     }
 
     public void ObserveLive()
@@ -139,7 +140,8 @@ internal sealed class RelaySession : IAsyncDisposable
             _wasConnected = connected;
             LastAction = $"{DateTime.Now:HH:mm:ss} · " + (connected ? "Publication OBS connectée." : "Publication OBS déconnectée.");
         }
-        if (Running && !_live.IsRunning && (Snapshot?.IngestConnected == true || Snapshot?.Delay is { ReadTags: > 0 })) _live.Start();
+        if (Running && (Snapshot?.IngestConnected == true || Snapshot?.Delay is { ReadTags: > 0 }))
+            lock (_clockGate) { if (!_live.IsRunning) _live.Start(); }
     }
 
     public async Task StopAsync()

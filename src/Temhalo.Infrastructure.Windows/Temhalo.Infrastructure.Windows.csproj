@@ -5,7 +5,6 @@
     <Description>Processus natifs, secrets DPAPI et contrôle Stream Deck.</Description>
   </PropertyGroup>
   <ItemGroup>
-    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="..\Temhalo.Core\Temhalo.Core.csproj" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />

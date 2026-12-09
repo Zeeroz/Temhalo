@@ -97,7 +97,7 @@
                   <StackPanel x:Name="CustomDelayEditor" Visibility="Collapsed" Spacing="12">
                     <Border Height="1" Background="{ThemeResource TemhaloRuleBrush}"/>
                     <local:WrapPanel Spacing="12">
-                      <NumberBox x:Name="DelayNumber" Header="Délai en secondes" Value="{x:Bind Vm.NumberDraft, Mode=TwoWay}" ValidationMode="Disabled" SpinButtonPlacementMode="Inline" SmallChange="1" LargeChange="10" Width="164" IsEnabled="{x:Bind Vm.CanEdit, Mode=OneWay}" AutomationProperties.Name="Nouvelle cible en secondes, entier de 0 à 300" AutomationProperties.AutomationId="DelayNumber"/>
+                      <NumberBox x:Name="DelayNumber" Header="Délai en secondes" Value="{x:Bind Vm.NumberDraft, Mode=TwoWay}" ValidationMode="Disabled" SpinButtonPlacementMode="Inline" SmallChange="1" LargeChange="10" Width="164" IsEnabled="{x:Bind Vm.CanEdit, Mode=OneWay}" KeyDown="DelayNumberKeyDown" AutomationProperties.Name="Nouvelle cible en secondes, entier de 0 à 300" AutomationProperties.AutomationId="DelayNumber"/>
                       <Button Content="Appliquer" Command="{x:Bind Vm.ApplyCommand}" VerticalAlignment="Bottom" Style="{StaticResource TemhaloPrimaryButton}" AutomationProperties.AutomationId="ApplyDelay"/>
                     </local:WrapPanel>
                     <TextBlock Text="{x:Bind Vm.DraftError, Mode=OneWay}" Foreground="{ThemeResource TemhaloErrorBrush}" FontSize="12" AutomationProperties.LiveSetting="Polite"/>
@@ -156,7 +156,7 @@
                 <TextBlock x:Name="PlatformsStepLabel" Grid.Column="1" Text="Plateforme" VerticalAlignment="Center"/>
               </Grid>
             </ToggleButton>
-            <ToggleButton x:Name="ObsStep" Tag="2" Click="SetupStepClicked" Style="{StaticResource TemhaloStepButton}" AutomationProperties.Name="2 · Réglages OBS">
+            <ToggleButton x:Name="ObsStep" Tag="2" Click="SetupStepClicked" Style="{StaticResource TemhaloStepButton}" AutomationProperties.AutomationId="ObsStep" AutomationProperties.Name="2 · Réglages OBS">
               <Grid x:Name="ObsStepLayout" ColumnDefinitions="28,*" RowDefinitions="Auto,Auto" ColumnSpacing="8">
                 <Border x:Name="ObsStepDot" HorizontalAlignment="Left" Width="28" Height="28" CornerRadius="14" BorderThickness="1" BorderBrush="{ThemeResource TemhaloControlBrush}" VerticalAlignment="Center">
                   <TextBlock x:Name="ObsStepNumber" Text="2" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="12"/>
@@ -164,7 +164,7 @@
                 <TextBlock x:Name="ObsStepLabel" Grid.Column="1" Text="Réglages OBS" VerticalAlignment="Center"/>
               </Grid>
             </ToggleButton>
-            <ToggleButton x:Name="LaunchStep" Tag="3" Click="SetupStepClicked" Style="{StaticResource TemhaloStepButton}" AutomationProperties.Name="3 · Démarrage">
+            <ToggleButton x:Name="LaunchStep" Tag="3" Click="SetupStepClicked" Style="{StaticResource TemhaloStepButton}" AutomationProperties.AutomationId="LaunchStep" AutomationProperties.Name="3 · Démarrage">
               <Grid x:Name="LaunchStepLayout" ColumnDefinitions="28,*" RowDefinitions="Auto,Auto" ColumnSpacing="8">
                 <Border x:Name="LaunchStepDot" HorizontalAlignment="Left" Width="28" Height="28" CornerRadius="14" BorderThickness="1" BorderBrush="{ThemeResource TemhaloControlBrush}" VerticalAlignment="Center">
                   <TextBlock x:Name="LaunchStepNumber" Text="3" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="12"/>
@@ -351,7 +351,7 @@
               <local:AdaptiveColumns>
                 <StackPanel Spacing="12">
                   <TextBlock Text="Mémoire du flux" Style="{StaticResource TemhaloSectionTitle}"/>
-                  <NumberBox x:Name="MemoryLimit" Header="Limite en MiB" Value="512" Minimum="1" Maximum="4096" SpinButtonPlacementMode="Inline" Width="180" HorizontalAlignment="Left"/>
+                  <NumberBox x:Name="MemoryLimit" Header="Limite en MiB" Value="512" Minimum="1" Maximum="4096" SpinButtonPlacementMode="Inline" Width="180" HorizontalAlignment="Left" AutomationProperties.AutomationId="MemoryLimit"/>
                   <TextBlock Text="512 MiB conviennent généralement à cinq minutes à 8 Mbit/s. Une alerte apparaît à 80 %. L’historique partage cette limite." Style="{StaticResource TemhaloCaption}"/>
                   <Button Content="Enregistrer la limite mémoire" Click="SaveMemoryClicked" HorizontalAlignment="Left"/>
                   <TextBlock x:Name="MemoryStatus" Style="{StaticResource TemhaloCaption}"/>
@@ -359,7 +359,7 @@
                 <StackPanel Spacing="12">
                   <TextBlock Text="État du flux" Style="{StaticResource TemhaloSectionTitle}"/>
                   <TextBlock Text="{x:Bind Vm.BufferText, Mode=OneWay}" Style="{StaticResource TemhaloMono}"/>
-                  <ProgressBar x:Name="BufferBar" Value="{x:Bind Vm.BufferPercent, Mode=OneWay}" Maximum="100" Height="4"/>
+                  <ProgressBar x:Name="BufferBar" Value="{x:Bind Vm.BufferPercent, Mode=OneWay}" Maximum="100" Height="4" AutomationProperties.Name="Utilisation de la mémoire tampon"/>
                   <TextBlock Text="{x:Bind Vm.BufferHint, Mode=OneWay}" Style="{StaticResource TemhaloCaption}"/>
                   <TextBlock Text="Entrée OBS" Style="{StaticResource TemhaloCaption}"/>
                   <TextBlock Text="{x:Bind Vm.InputRate, Mode=OneWay}" Style="{StaticResource TemhaloMono}"/>
@@ -398,7 +398,7 @@
               <ListView x:Name="JournalList" SelectionMode="None" MaxHeight="480" HorizontalContentAlignment="Stretch">
                 <ListView.ItemTemplate>
                   <DataTemplate>
-                    <TextBlock Text="{Binding}" Style="{StaticResource TemhaloMono}" FontSize="12" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding}" Style="{StaticResource TemhaloMono}" FontSize="12" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
                   </DataTemplate>
                 </ListView.ItemTemplate>
               </ListView>

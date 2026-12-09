@@ -12,9 +12,9 @@ Temhalo est une application Windows open source qui permet d’ajuster le délai
 
 ## Installer
 
-Téléchargez l’installeur **Temhalo-…-Setup-x64.exe** dans les [releases officielles](https://github.com/Zeeroz/Temhalo/releases). Il installe Temhalo pour votre compte, avec des raccourcis Bureau et menu Démarrer. Windows 10 version 1809 ou ultérieure / Windows 11, en x64, est requis. Les runtimes .NET, ASP.NET Core et WinUI sont inclus. Aucun logiciel payant n’est nécessaire.
+Téléchargez l’installeur **Temhalo-…-Setup-x64.exe** dans les [releases officielles](https://github.com/Zeeroz/Temhalo/releases). Il installe Temhalo pour votre compte, avec des raccourcis Bureau et menu Démarrer. Windows 10 version 1809 ou ultérieure / Windows 11, en x64, est requis. Les runtimes .NET et WinUI sont inclus. Aucun logiciel payant n’est nécessaire.
 
-La première version publique est une **preview**. Les exécutables ne sont pas encore signés Authenticode. Les empreintes SHA-256 sont publiées avec chaque livraison. MediaMTX et FFmpeg sont téléchargés depuis leurs projets amont et vérifiés au premier démarrage du relais ; cette préparation nécessite Internet.
+La première version publique est une **preview**. Les exécutables ne sont pas encore signés Authenticode. Les empreintes SHA-256 sont publiées avec chaque livraison. MediaMTX et FFmpeg sont téléchargés depuis le miroir permanent `native-tools` de Temhalo (ou leurs projets amont) et vérifiés par SHA-256 au premier démarrage du relais ; cette préparation nécessite Internet.
 
 Un ZIP portable autonome est également disponible. Les réglages et comptes sont conservés sous `%LOCALAPPDATA%\Temhalo`, chiffrés pour le compte Windows courant avec DPAPI. Une désinstallation retire les fichiers de l’application et ses raccourcis, en conservant ce profil pour une éventuelle réinstallation.
 
@@ -34,7 +34,7 @@ Les pages Vos commandes et Confidentialité, les raccourcis clavier globaux, les
 
 ## Mises à jour
 
-Dans **Réglages → Au quotidien → Mises à jour**, recherchez, téléchargez puis installez une nouvelle version après l’arrêt du relais. La recherche au démarrage et les versions de test peuvent être désactivées. Le téléchargement vérifie la taille et le SHA-256 fournis par GitHub ; l’intégrité est vérifiée de nouveau avant de lancer l’installeur.
+Dans **Réglages → Mises à jour**, recherchez, téléchargez puis installez une nouvelle version après l’arrêt du relais. La recherche au démarrage et les versions de test peuvent être désactivées. Le téléchargement vérifie la taille et le SHA-256 fournis par GitHub ; l’intégrité est vérifiée de nouveau avant de lancer l’installeur.
 
 L’installation conserve les comptes, clés et réglages. Une copie portable ou de développement ne remplace jamais automatiquement son dossier. Voir [la procédure utilisateur, les tests et la publication d’une version](docs/MISES-A-JOUR.md).
 
@@ -54,13 +54,13 @@ OBS → RTMP local → MediaMTX → FFmpeg lecteur (-c copy)
     → un FFmpeg émetteur (-c copy) par destination → RTMP/RTMPS
 ```
 
-Augmenter le délai crée des pauses par paliers ; le lecteur de la plateforme peut afficher un gel ou du buffering, et une plateforme peut couper une connexion trop longtemps inactive. Réduire le délai saute vers une image clé. Le mode fluide avec réencodage n’est pas implémenté. Le délai affiché mesure le moteur ; la latence d’OBS, du réseau et du lecteur s’ajoute. La cible 0 s n’implique pas une latence totale nulle.
+Augmenter le délai rejoue par défaut l’historique glissant conservé en RAM (jusqu’à 5 minutes, audio et vidéo compris, sans réencodage) ; si l’historique disponible est inférieur au délai demandé, des pauses par paliers complètent le manque (un lecteur de plateforme peut alors afficher un gel ou du buffering, et une plateforme peut couper une connexion trop longtemps inactive). Réduire le délai saute vers une image clé. Le mode fluide avec réencodage n’est pas implémenté. Le délai affiché mesure le moteur ; la latence d’OBS, du réseau et du lecteur s’ajoute. La cible 0 s n’implique pas une latence totale nulle.
 
 Le buffer conserve au maximum la limite RAM configurée (512 MiB par défaut). Cinq minutes à 8 Mbit/s représentent environ 300 Mo de média, auxquels s’ajoutent les structures du moteur. Les reconnexions ne peuvent récupérer que les données encore retenues. [Architecture et limites détaillées](docs/ARCHITECTURE.md).
 
 ## Compiler et tester
 
-Prérequis : Windows x64, PowerShell 7, Git, SDK .NET **10.0.401** (`global.json`), runtimes .NET 8 et ASP.NET Core 8 x64 pour les tests. Le produit cible **.NET 8 / C# 12 / WinUI 3**. Les dépendances sont centralisées et verrouillées ; la compilation en ligne de commande n’exige pas Visual Studio payant.
+Prérequis : Windows x64, PowerShell 7, Git, SDK .NET **10.0.401** (`global.json`), runtime .NET 8 x64 (et ASP.NET Core 8 x64 uniquement pour les tests du broker Kick). Le produit cible **.NET 8 / C# 12 / WinUI 3**. Les dépendances sont centralisées et verrouillées ; la compilation en ligne de commande n’exige pas Visual Studio payant.
 
 ```powershell
 git clone https://github.com/Zeeroz/Temhalo.git

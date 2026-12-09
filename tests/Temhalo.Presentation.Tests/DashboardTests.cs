@@ -81,4 +81,28 @@ public sealed class DashboardTests
         Assert.DoesNotContain("Délai atteint", vm.TransitionText);
         Assert.Equal(target == 0, vm.TransitionText.Contains("cliquez sur 0 s", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void FormatDelayHandlesOverOneHourWithoutTruncatingHours()
+    {
+        var vm = new DashboardViewModel(_ => { });
+        var delay = new FixedDelaySnapshot(60, 1048576, 1048576, 10485760, true, true, 10, 100, 90, 0, 0,
+            false, false, false, 0, 3_665_000, 3_665_000, new DelayTransitionSnapshot(1, "Stable", 60000, false, null, 0, 0, 0, 0, true));
+        vm.Refresh(delay, true, false, true, true, true, "Relaying", 1, 1000000, 1, TimeSpan.FromHours(1));
+        Assert.Equal("01:01:05", vm.CurrentText);
+        Assert.True(vm.BufferWarning);
+        Assert.Contains("MiB", vm.BufferText);
+    }
+
+    [Fact]
+    public void StartingStateDisablesCanEditWithoutOscillating()
+    {
+        var vm = new DashboardViewModel(_ => { });
+        int changes = 0;
+        vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(vm.CanEdit)) changes++; };
+        vm.Refresh(null, false, false, false, false, true, "Starting", 0, 0, 0, TimeSpan.Zero, starting: true);
+        Assert.False(vm.CanEdit);
+        vm.Refresh(null, false, false, false, false, true, "Starting", 0, 0, 1, TimeSpan.Zero, starting: true);
+        Assert.Equal(1, changes);
+    }
 }

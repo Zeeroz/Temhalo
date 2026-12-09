@@ -97,6 +97,38 @@ public sealed class FanoutTests
         Assert.Equal(0, engine.Snapshot.BufferBytes);
     }
 
+    [Fact]
+    public async Task ClosedFanoutRejectsReopenWithoutSpinningAndPreservesFailedFlag()
+    {
+        var first = new Connection(); var second = new Connection();
+        await using var fanout = new FanoutFlvOutput([new("a", first), new("b", second)], capacity: 4);
+        await fanout.CloseAsync(true, CancellationToken.None);
+        await Assert.ThrowsAsync<IOException>(async () => await fanout.OpenAsync(CancellationToken.None));
+        await Assert.ThrowsAsync<IOException>(async () => await fanout.WriteHeaderAsync(new(true, true), CancellationToken.None));
+        Assert.True(first.LastCloseFailed);
+        Assert.True(second.LastCloseFailed);
+    }
+
+    [Fact]
+    public async Task SameGenerationKeyframesDoNotResendAvcAacHeaders()
+    {
+        var first = new Connection(); var second = new Connection();
+        await using var fanout = new FanoutFlvOutput([new("a", first), new("b", second)], capacity: 16);
+        var engine = new FlvDelayMediaTransfer(new() { TagCapacity = 64, MaximumBufferBytes = 65536 });
+        byte[] stream = File(
+            (Flv.FlvTagType.Video, 0, Avc), (Flv.FlvTagType.Audio, 0, Aac),
+            (Flv.FlvTagType.Video, 0, Video(true)), (Flv.FlvTagType.Audio, 1, Audio(1)),
+            (Flv.FlvTagType.Video, 20, Video(true)), (Flv.FlvTagType.Audio, 21, Audio(2)));
+        var inputs = Channel.CreateUnbounded<Stream>();
+        inputs.Writer.TryWrite(new MemoryStream(stream)); inputs.Writer.TryComplete();
+        await engine.TransferSessionsAsync(Inputs(inputs), fanout, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+        await fanout.CloseAsync(false, CancellationToken.None);
+        var a = await ReadAllAsync(first.Stream.ToArray());
+        Assert.Equal(1, a.Count(t => t.Type == Flv.FlvTagType.Video && t.Payload[1] == 0));
+        Assert.Equal(1, a.Count(t => t.Type == Flv.FlvTagType.Audio && t.Payload[1] == 0));
+        Assert.Equal(2, a.Count(t => t.Type == Flv.FlvTagType.Video && t.Payload[1] == 1));
+    }
+
     private static async IAsyncEnumerable<Stream> Inputs(Channel<Stream> inputs, [EnumeratorCancellation] CancellationToken token = default)
     { await foreach (var stream in inputs.Reader.ReadAllAsync(token)) { using (stream) yield return stream; } }
 
@@ -104,6 +136,7 @@ public sealed class FanoutTests
     {
         public volatile bool Broken;
         public int Opens;
+        public bool LastCloseFailed;
         public MemoryStream Stream { get; private set; } = new();
         public TaskCompletionSource Reconnect { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public async ValueTask<Stream> OpenAsync(CancellationToken token)
@@ -112,7 +145,7 @@ public sealed class FanoutTests
             Interlocked.Increment(ref Opens);
             Stream = new BrokenStream(this); return Stream;
         }
-        public ValueTask CloseAsync(bool failed, CancellationToken token) => ValueTask.CompletedTask;
+        public ValueTask CloseAsync(bool failed, CancellationToken token) { LastCloseFailed = failed; return ValueTask.CompletedTask; }
     }
     private sealed class BrokenStream(Connection connection) : MemoryStream
     {

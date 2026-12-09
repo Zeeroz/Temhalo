@@ -1,12 +1,12 @@
 # Installer Temhalo sous Windows
 
-Version 0.7.0-preview.6 · Windows x64 · 17 octobre 2026
+Windows 10 (1809+) et Windows 11 · 64 bits (x64)
 
 ## Installation
 
 1. Terminer votre diffusion et fermer toute instance de Temhalo.
-2. Lancer `Temhalo-0.7.0-preview.6-Setup-x64.exe`.
-3. Choisir le raccourci Bureau et, si proposé, **Plugin Stream Deck (facultatif)**, puis **Installer**.
+2. Lancer `Temhalo-<version>-Setup-x64.exe` (téléchargé depuis les releases officielles GitHub).
+3. Choisir le raccourci Bureau (le choix est mémorisé pour les mises à jour suivantes) et, si proposé, **Plugin Stream Deck (facultatif)**, puis **Installer**.
 4. Ouvrir Temhalo depuis le Bureau ou **Démarrer → Temhalo → Temhalo**.
 
 L'installation se fait pour le compte courant dans `%LOCALAPPDATA%\Programs\Temhalo`,
@@ -32,14 +32,14 @@ Ce fichier reste fourni même lorsque l'option est décochée. Si son ouverture
 La touche **Démarrer / arrêter le relais** contrôle Temhalo selon son état réel.
 OBS se lance séparément ; l'arrêt du relais termine son émission vers les plateformes.
 
-L'application inclut .NET 8, ASP.NET Core 8 et Windows App SDK : aucun SDK ou
+L'application inclut .NET 8 et Windows App SDK : aucun SDK ou
 Visual Studio n'est nécessaire. Windows 10 version 1809 minimum est déclaré ;
-les essais sur une installation vierge de Windows 10 et Windows 11 restent à faire.
-Cette préversion et son installeur ne sont pas signés avec un certificat éditeur.
+cette préversion et son installeur ne sont pas encore signés avec un certificat éditeur.
 
-MediaMTX et FFmpeg sont téléchargés depuis les versions officielles verrouillées
-au premier démarrage du relais, puis vérifiés par SHA-256. Internet est nécessaire
-à cette première acquisition ; le cache vérifié est réutilisable ensuite.
+MediaMTX et FFmpeg sont téléchargés depuis le miroir permanent `native-tools`
+de Temhalo (ou leurs releases officielles amont) au premier démarrage du relais,
+puis vérifiés par SHA-256. Internet est nécessaire à cette première acquisition ;
+le cache vérifié est réutilisable hors ligne ensuite.
 Le fichier `GUIDE-RAPIDE.md` explique la configuration des plateformes et d'OBS.
 
 ## Mise à jour et réparation
@@ -106,8 +106,8 @@ Depuis la racine du projet, sous PowerShell 7 :
 & .\tools\Test-Installer.ps1
 ```
 
-Le ZIP `artifacts/packages/Temhalo-0.7.0-preview.8-win-x64.zip` et sa somme
-`.sha256` doivent être présents. Pour le reconstruire d'abord, utiliser
+Le ZIP `artifacts/packages/Temhalo-<version>-win-x64.zip` et sa somme
+`.sha256` doivent être présents (la version correspond à `Directory.Build.props`). Pour le reconstruire d'abord, utiliser
 `tools/Package-Windows.ps1` après avoir conservé toute archive déjà livrée.
 L'installeur est écrit sous `artifacts/packages/`, avec sa somme SHA-256 et
 son rapport `.build.json`. Un fichier existant n'est jamais écrasé implicitement :

@@ -18,7 +18,7 @@ Plateforme(s) RTMP ou RTMPS
 | Projet | Responsabilité prévue |
 |---|---|
 | Temhalo.Core | FLV, codecs de configuration, tags, budget mémoire, horloge, sélection des images clés et planification |
-| Temhalo.Infrastructure.Windows | Processus, pipes, supervision, erreurs natives, secrets, journaux et raccourcis Windows |
+| Temhalo.Infrastructure.Windows | Processus, pipes, supervision, erreurs natives, secrets DPAPI, comptes OAuth, mises à jour et serveur named pipe Stream Deck |
 | Temhalo.RelayHost | Hôte de diagnostic pour tester la chaîne sans UI |
 | Temhalo.App | WinUI 3, vues, cycle de vie et composition de la session |
 | Temhalo.Presentation | Brouillon, commandes et projection des métriques, sans dépendance WinUI |
@@ -50,15 +50,11 @@ Les en-têtes AVC et AAC sont associés à leur génération de codec, conservé
 
 ## Délai dynamique et continuité
 
-Augmenter le délai en passthrough oblige à retenir du contenu. Pendant une suspension pure, aucun nouveau média n'est envoyé. Une connexion TCP encore ouverte ne garantit pas que la plateforme maintienne sa session ou que le lecteur conserve une lecture correcte.
-
-Le moteur implémente un ajout progressif, avec pauses demandées de 5 s au maximum par défaut, juste avant une IDR. Entre deux pauses, il émet au moins 1 s de média sur au moins 1 s de temps réel et attend l'IDR suivante. Les valeurs sont configurables ; leur compatibilité reste à mesurer par destination. Un ajout de 300 s prend plus de 300 s de temps réel. La gigue système peut dépasser légèrement la durée demandée. Ce mécanisme réduit les longues périodes sans données mais **ne garantit pas une absence de déconnexion**.
+Augmenter le délai en passthrough rejoue par défaut l’historique glissant conservé en RAM (`FlvPlaybackHistory`, jusqu’à 5 minutes, y compris à 0 s) en revenant à une image clé indexée avec ses en-têtes AVC/AAC et son audio. Si l’historique disponible ne couvre pas encore le délai demandé, le moteur complète uniquement le delta manquant avec des pauses progressives bornées (5 s max par défaut, juste avant une IDR, séparées par au moins 1 s de média en temps réel et en temps média). Ce mécanisme réduit les longues périodes sans données mais **ne garantit pas une absence de déconnexion** sur toutes les plateformes.
 
 Avant la première émission, la cible règle directement le remplissage initial. Après une fin d'entrée, le moteur termine une pause déjà engagée, puis vide le buffer au délai atteint sans commencer de nouveau palier. Il signale une cible restée inatteinte. Une commande peut interrompre une attente ou une pause sans attendre l'ancienne échéance.
 
-Une alternative en passthrough consiste à rejouer un GOP complet déjà encodé, avec ses données audio associées et des timestamps réécrits, pendant la constitution du délai. Elle maintient une émission de média sans nouvel encodage, au prix d'une boucle visible et audible. Elle demande de vérifier les frontières d'images clés, les en-têtes et le décodage ; répéter un tag vidéo arbitraire ne suffit pas. Cette alternative sera soumise au choix utilisateur avant son implémentation si les paliers ne conviennent pas.
-
-Une image figée avec silence garantis et un comportement homogène sur les plateformes peut exiger une source d'attente encodée compatible ou un encodage de secours. Cela élargirait le fonctionnement du MVP et demanderait un accord explicite. Le mode fluide avec variation de vitesse reste réservé à la V2.
+Une image figée avec silence garantis ou un mode fluide avec variation de vitesse exigeraient un réencodage et restent hors périmètre du MVP.
 
 Réduire le délai supprime une portion de contenu et reprend à la dernière IDR disponible avant la nouvelle cible, ou à la première suivante si nécessaire. Zéro choisit la plus récente IDR disponible et rattrape son GOP. Les en-têtes du bon codec précèdent la reprise et un décalage commun A/V retire l'intervalle abandonné de la chronologie de sortie. Le mode 0 s signifie le minimum local réalisable ; la mesure inclut l'intervalle d'images clés et les autres buffers. Le moteur ne peut pas retirer les données déjà transmises aux processus natifs ou au lecteur.
 
@@ -70,9 +66,9 @@ Le superviseur conserve l'ingest et le buffer lorsque la sortie tombe, dans la l
 
 Les données déjà transmises à stdin FFmpeg et à la plateforme ne disposent pas d'acquittement média de bout en bout. Le buffer de Core peut survivre au crash de l'émetteur, sans promettre la récupération des données qui avaient quitté ce buffer. Le processus Temhalo doit rester vivant : ce MVP n'utilise aucun journal média sur disque.
 
-Les paramètres de lancement FFmpeg peuvent contenir une clé dans l'URL de sortie. Ils ne sont pas journalisés. stdout/stderr natifs passent par un masquage avant écriture ou affichage, et le formateur de fichier protège aussi les événements formatés. DPAPI CurrentUser chiffre l'ensemble des réglages sous `%LOCALAPPDATA%/Temhalo/settings.dpapi` ; la sérialisation en clair ne passe jamais par un fichier temporaire. La clé demeure nécessaire en mémoire pendant l'exécution, et les arguments natifs restent inspectables par un outil système autorisé. Les commandes et rapports de préparation ne contiennent aucune clé de plateforme.
+Les paramètres de lancement FFmpeg peuvent contenir une clé dans l'URL de sortie. Ils ne sont pas journalisés. stdout/stderr natifs passent par un masquage avant écriture ou affichage (`NativeLogSanitizer` + `SecretRedactor`), y compris pour le journal en direct de l'interface. Les destinations `rtmps://` activent explicitement `-tls_verify 1`. DPAPI CurrentUser chiffre l'ensemble des réglages sous `%LOCALAPPDATA%/Temhalo/settings.dpapi` ; la sérialisation en clair ne passe jamais par un fichier temporaire. La clé demeure nécessaire en mémoire pendant l'exécution, et les arguments natifs restent inspectables par un outil système autorisé. Les commandes et rapports de préparation ne contiennent aucune clé de plateforme.
 
-Les raccourcis globaux s'inscrivent sur le HWND WinUI avec RegisterHotKey, sans répétition automatique. Leur callback reste sur le thread UI ; il utilise les mêmes commandes versionnées que les contrôles de délai. Le stockage et les inscriptions sont effectués hors du chemin des paquets. Les conflits sont signalés et l'ensemble précédent est restauré lorsque c'est possible.
+Les raccourcis clavier globaux, l'overlay et le dock navigateur OBS ont été retirés (voir `CHANGELOG.md` `0.7.0-preview.4` et `0.7.0-preview.8`) afin de simplifier l'application et de supprimer le serveur HTTP local Kestrel. Le contrôle externe repose désormais sur `StreamDeckControlServer` : un *named pipe* Windows scopé au SID de l'utilisateur courant (`PipeOptions.FirstPipeInstance`, ACL autorisant uniquement le compte courant et refusant explicitement `NetworkSid`), sans port HTTP. Le retour OAuth local (`LoopbackAuthorization`) utilise un listener TCP loopback léger (IPv4 + IPv6 pour `localhost`) sans dépendance `Microsoft.AspNetCore.App`.
 
 ## Multistream et accès OBS — étape 5 bis
 
@@ -80,18 +76,18 @@ Les raccourcis globaux s'inscrivent sur le HWND WinUI avec RegisterHotKey, sans 
 
 Les files de branche sont bornées à 4096 tags et 16 MiB de charges utiles. Les charges partagées restent dans le budget Core jusqu'à leur dernière libération ; une réserve conservatrice de 512 KiB par branche couvre les structures de file. Une sortie lente peut perdre sa seule file et reprendre sur IDR si une autre émet. Si aucune ne fonctionne, la contre-pression retient le buffer commun jusqu'à la limite mémoire. Une réduction explicite vide les retards des branches et reprend sur IDR sans fermer les émetteurs sains. Ces choix et la possibilité de pertes aux frontières des processus sont détaillés dans [le guide des services](ETAPE-5BIS-SERVICES.md).
 
-`LocalControlServer` reste dans l'infrastructure Windows : Kestrel sur 127.0.0.1, port configurable, ressources intégrées et deux capacités distinctes de lecture/commande conservées avec DPAPI. Il expose un instantané immuable publié environ une fois par seconde par l'UI. Le dock appelle les mêmes commandes que WinUI via le dispatcher ; une échéance annule les commandes qui n'ont pas été prises en charge. Le serveur n'exécute aucun traitement média. L'overlay utilise les seuls réglages enregistrés et reste capturé en amont du buffer lorsqu'il est inséré dans OBS.
+`StreamDeckControlServer` reste dans l'infrastructure Windows : *named pipe* Windows scopé au compte courant, états immuables poussés sans polling HTTP, commandes séquentielles bornées et expirables, sans aucune exposition des noms ou clés de destinations. Le serveur n'exécute aucun traitement média.
 
 ## Déploiement Windows — étape 6
 
-`ApplicationLayout` choisit explicitement le dossier portable marqué à côté de l'EXE avant toute recherche d'une solution de développement. La configuration est lue dans l'installation ; réglages, cache, logs et sessions sont écrits dans le profil utilisateur, indépendamment du dossier de travail. Le profil `Portable.pubxml` inclut les runtimes .NET/ASP.NET Core et Windows App SDK sans trimming. Une cible de publication ajoute explicitement le PRI et les XBF de l'application, nécessaires au chargement de ses vues hors du projet.
+`ApplicationLayout` choisit explicitement le dossier portable marqué à côté de l'EXE avant toute recherche d'une solution de développement. La configuration est lue dans l'installation ; réglages, cache, logs et sessions sont écrits dans le profil utilisateur, indépendamment du dossier de travail. Le profil `Portable.pubxml` inclut les runtimes .NET 8 et Windows App SDK sans trimming (et sans ASP.NET Core). Une cible de publication ajoute explicitement le PRI et les XBF de l'application, nécessaires au chargement de ses vues hors du projet.
 
-`NativeToolProvisioner` acquiert les outils média fixés au premier démarrage du relais : verrou de préparation entre instances, téléchargement vers un fichier partiel unique, SHA-256 avant extraction, dossier intermédiaire, refus de traversée/liens et publication du dossier complet seulement après vérification. Les DLL sont revérifiées avant usage ; les chemins retournés ne dépendent pas d'un manifeste absolu du poste de développement. L'annulation ferme la préparation et empêche un démarrage tardif après fermeture de la fenêtre.
+`NativeToolProvisioner` acquiert les outils média fixés au premier démarrage du relais depuis le miroir permanent `native-tools` (puis les releases amont) : verrou de préparation entre instances, téléchargement vers un fichier partiel unique, SHA-256 avant extraction, dossier intermédiaire, refus de traversée/liens et publication du dossier complet seulement après vérification. Les DLL et la liste exhaustive des fichiers du cache sont revérifiées avant usage (rejet de tout fichier supplémentaire inattendu) ; les chemins retournés ne dépendent pas d'un manifeste absolu du poste de développement. L'annulation ferme la préparation et empêche un démarrage tardif après fermeture de la fenêtre.
 
 Le chemin de développement et RelayHost conservent leur manifeste résolu existant. La chaîne de paquets, les codecs et le mode passthrough restent communs aux deux déploiements. Voir [les contrôles et limites du package](ETAPE-6.md).
 
 ## Préparation de la V2
 
-Les commandes du délai et les instantanés de télémétrie sont indépendants du parseur. L'API HTTP locale est désormais utilisée par le dock ; un adaptateur Stream Deck ou un WebSocket pourra s'y ajouter. Le fichier de commande de diagnostic de RelayHost reste sans service réseau.
+Les commandes du délai et les instantanés de télémétrie sont indépendants du parseur. Le protocole *named pipe* alimente aujourd'hui le plugin Stream Deck. Le fichier de commande de diagnostic de RelayHost reste sans service réseau.
 
-Le multistream partage désormais les charges utiles et borne chaque position de lecture. Les pistes VOD séparées, le mode fluide avec réencodage et obs-websocket demandent encore des adaptateurs dédiés. Ils ne sont pas implémentés par ce raccordement.
+Le multistream partage désormais les charges utiles et borne chaque position de lecture. Les pistes VOD séparées, Enhanced RTMP (HEVC/AV1/Opus), le mode fluide avec réencodage et obs-websocket demandent encore des adaptateurs dédiés. Ils ne sont pas implémentés par ce raccordement.

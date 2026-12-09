@@ -121,7 +121,9 @@ public sealed class StreamingAccountService(HttpClient http, OAuthClientConfigur
         {
             using var validated = await GetAsync("https://id.twitch.tv/oauth2/validate", account, token, twitchValidation: true).ConfigureAwait(false);
             var root = validated.RootElement;
-            if (Required(root, "client_id") != clients.TwitchClientId || !root.GetProperty("scopes").EnumerateArray().Any(scope => scope.GetString() == TwitchScope))
+            if (Required(root, "client_id") != clients.TwitchClientId ||
+                !root.TryGetProperty("scopes", out var scopes) || scopes.ValueKind != JsonValueKind.Array ||
+                !scopes.EnumerateArray().Any(scope => scope.ValueKind == JsonValueKind.String && scope.GetString() == TwitchScope))
                 throw new AccountConnectionException("L’autorisation Twitch ne permet pas de lire votre clé de stream. Reconnectez le compte.", true);
             string id = Required(root, "user_id");
             if (account.UserId.Length > 0 && account.UserId != id) throw new AccountConnectionException("Le compte Twitch a changé. Reconnectez-le.", true);
@@ -133,11 +135,11 @@ public sealed class StreamingAccountService(HttpClient http, OAuthClientConfigur
             var channel = First(channels.RootElement, "items", "Aucune chaîne YouTube accessible. Activez le live dans YouTube Studio.");
             string id = Required(channel, "id");
             if (account.UserId.Length > 0 && account.UserId != id) throw new AccountConnectionException("La chaîne YouTube a changé. Reconnectez-la.", true);
-            return account with { UserId = id, DisplayName = Required(channel.GetProperty("snippet"), "title"), ValidatedAt = DateTimeOffset.UtcNow };
+            return account with { UserId = id, DisplayName = Required(Object(channel, "snippet"), "title"), ValidatedAt = DateTimeOffset.UtcNow };
         }
         using var kick = await GetAsync("https://api.kick.com/public/v1/channels", account, token).ConfigureAwait(false);
         var data = First(kick.RootElement, "data", "Aucune chaîne Kick accessible pour ce compte.");
-        string kickId = data.GetProperty("broadcaster_user_id").ToString();
+        string kickId = Scalar(data, "broadcaster_user_id");
         if (account.UserId.Length > 0 && account.UserId != kickId) throw new AccountConnectionException("Le compte Kick a changé. Reconnectez-le.", true);
         return account with { UserId = kickId, DisplayName = "@" + Required(data, "slug"), ValidatedAt = DateTimeOffset.UtcNow };
     }
@@ -146,21 +148,27 @@ public sealed class StreamingAccountService(HttpClient http, OAuthClientConfigur
     {
         if (account.Provider != StreamingProvider.YouTube) throw new ArgumentException("Choisissez YouTube.");
         var items = new List<YouTubeBroadcast>();
+        var seenPages = new HashSet<string>(StringComparer.Ordinal);
         string page = "";
+        int pageCount = 0;
         // mine and broadcastStatus are mutually exclusive filters. Filter lifecycle locally.
         do
         {
             using var result = await GetAsync("https://www.googleapis.com/youtube/v3/liveBroadcasts?part=snippet,contentDetails,status&mine=true&broadcastType=all&maxResults=50" +
                 (page.Length > 0 ? "&pageToken=" + Uri.EscapeDataString(page) : ""), account, token).ConfigureAwait(false);
-            foreach (var item in result.RootElement.GetProperty("items").EnumerateArray())
+            if (result.RootElement.TryGetProperty("items", out var array) && array.ValueKind == JsonValueKind.Array)
             {
-                string status = Text(item.GetProperty("status"), "lifeCycleStatus");
-                string stream = Text(item.GetProperty("contentDetails"), "boundStreamId");
-                if (status is "complete" or "revoked" || stream.Length == 0) continue;
-                items.Add(new(Required(item, "id"), Required(item.GetProperty("snippet"), "title"), stream));
+                foreach (var item in array.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object) continue;
+                    string status = item.TryGetProperty("status", out var s) && s.ValueKind == JsonValueKind.Object ? Text(s, "lifeCycleStatus") : "";
+                    string stream = item.TryGetProperty("contentDetails", out var cd) && cd.ValueKind == JsonValueKind.Object ? Text(cd, "boundStreamId") : "";
+                    if (status is "complete" or "revoked" || stream.Length == 0) continue;
+                    items.Add(new(Required(item, "id"), Required(Object(item, "snippet"), "title"), stream));
+                }
             }
             page = Text(result.RootElement, "nextPageToken");
-        } while (page.Length > 0 && items.Count < 500);
+        } while (page.Length > 0 && ++pageCount < 20 && seenPages.Add(page) && items.Count < 500);
         return items;
     }
 
@@ -177,9 +185,9 @@ public sealed class StreamingAccountService(HttpClient http, OAuthClientConfigur
         {
             using var result = await GetAsync("https://api.kick.com/public/v1/channels", account, token).ConfigureAwait(false);
             var channel = First(result.RootElement, "data", "Clé Kick indisponible.");
-            if (channel.GetProperty("broadcaster_user_id").ToString() != account.UserId)
+            if (Scalar(channel, "broadcaster_user_id") != account.UserId)
                 throw new AccountConnectionException("Le compte Kick ne correspond plus. Reconnectez-le.", true);
-            var info = channel.GetProperty("stream");
+            var info = Object(channel, "stream");
             stream = new(Required(info, "url"), Required(info, "key"));
         }
         else
@@ -187,11 +195,11 @@ public sealed class StreamingAccountService(HttpClient http, OAuthClientConfigur
             if (account.BroadcastId.Length == 0) throw new AccountConnectionException("Choisissez un live YouTube avant de démarrer.");
             using var broadcast = await GetAsync("https://www.googleapis.com/youtube/v3/liveBroadcasts?part=contentDetails,snippet,status&id=" + Uri.EscapeDataString(account.BroadcastId), account, token).ConfigureAwait(false);
             var item = First(broadcast.RootElement, "items", "Ce live YouTube est introuvable. Choisissez un autre live.");
-            if (Required(item.GetProperty("snippet"), "channelId") != account.UserId || Text(item.GetProperty("status"), "lifeCycleStatus") is "complete" or "revoked")
+            if (Required(Object(item, "snippet"), "channelId") != account.UserId || Text(Object(item, "status"), "lifeCycleStatus") is "complete" or "revoked")
                 throw new AccountConnectionException("Ce live YouTube est terminé ou appartient à une autre chaîne.");
-            string streamId = Required(item.GetProperty("contentDetails"), "boundStreamId");
+            string streamId = Required(Object(item, "contentDetails"), "boundStreamId");
             using var result = await GetAsync("https://www.googleapis.com/youtube/v3/liveStreams?part=cdn&id=" + Uri.EscapeDataString(streamId), account, token).ConfigureAwait(false);
-            var info = First(result.RootElement, "items", "Préparez un flux associé à ce live dans YouTube Studio.").GetProperty("cdn").GetProperty("ingestionInfo");
+            var info = Object(Object(First(result.RootElement, "items", "Préparez un flux associé à ce live dans YouTube Studio."), "cdn"), "ingestionInfo");
             string server = Text(info, "rtmpsIngestionAddress");
             stream = new(server.Length > 0 ? server : Required(info, "ingestionAddress"), Required(info, "streamName"));
         }
@@ -229,9 +237,14 @@ public sealed class StreamingAccountService(HttpClient http, OAuthClientConfigur
     private async Task<JsonDocument> PostAsync(string url, Dictionary<string, string> form, CancellationToken token)
     {
         using var response = await PostRawAsync(url, form, token).ConfigureAwait(false);
-        using var result = await ReadAsync(response, token).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode) throw Failure(response.StatusCode, Text(result.RootElement, "error"));
-        return JsonDocument.Parse(result.RootElement.GetRawText());
+        var result = await ReadAsync(response, token).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            string error = Text(result.RootElement, "error");
+            result.Dispose();
+            throw Failure(response.StatusCode, error);
+        }
+        return result;
     }
     private Task<HttpResponseMessage> PostRawAsync(string url, Dictionary<string, string> form, CancellationToken token)
     {
@@ -274,6 +287,12 @@ public sealed class StreamingAccountService(HttpClient http, OAuthClientConfigur
             throw new AccountConnectionException(emptyMessage);
         return items[0];
     }
+    private static JsonElement Object(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Object ? value
+            : throw new AccountConnectionException("La plateforme a renvoyé une structure inattendue. Réessayez ou utilisez une clé manuelle.");
+    private static string Scalar(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.String or JsonValueKind.Number && value.ToString() is { Length: > 0 } text
+            ? text : throw new AccountConnectionException("La plateforme ne fournit pas toutes les informations nécessaires. Vérifiez le compte et les permissions, ou utilisez une clé manuelle.");
     private static string Required(JsonElement root, string name)
         => Text(root, name) is { Length: > 0 } value ? value : throw new AccountConnectionException("La plateforme ne fournit pas toutes les informations nécessaires. Vérifiez le compte et les permissions, ou utilisez une clé manuelle.");
     private static string Text(JsonElement root, string name) => root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";

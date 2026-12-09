@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+﻿#Requires -Version 7.0
 [CmdletBinding()]
 param()
 Set-StrictMode -Version Latest
@@ -88,7 +88,7 @@ function Invoke-Scenario([hashtable]$Options = @{}, [switch]$WhatIfMode) {
                 switch -Regex ($Arguments -join ' ') {
                     '^api repos/Zeeroz/Temhalo$' { $output=@{permissions=@{push=$true}} | ConvertTo-Json -Compress; break }
                     '^api .*actions/workflows/windows.yml$' { $output=@{state='active'} | ConvertTo-Json -Compress; break }
-                    '^api .*releases\?per_page=100$' { $output=ConvertTo-Json -InputObject @((New-FakeRelease '0.7.0-preview.1')) -Depth 5 -Compress; break }
+                    '^api .*releases\?per_page=100$' { $output=ConvertTo-Json -InputObject @(,@((New-FakeRelease '0.7.0-preview.1'))) -Depth 6 -Compress; break }
                     '^api .*commits/main$' { $output=@{sha=$state.Head} | ConvertTo-Json -Compress; break }
                     '^run list ' {
                         $isRecovery = $key.Contains('workflow_dispatch')

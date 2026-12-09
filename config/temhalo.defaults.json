@@ -7,7 +7,8 @@
     "InitialSeconds": 0,
     "MaximumSeconds": 300,
     "PresetsSeconds": [0, 15, 30, 60],
-    "ProtectionPresetSeconds": 60,
+    "ProtectionPresetSeconds": 300,
+    "ReplayOnIncrease": true,
     "RequestedMaximumPauseStepSeconds": 5,
     "ResumeBetweenStepsSeconds": 1
   },

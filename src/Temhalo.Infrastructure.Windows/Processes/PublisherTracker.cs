@@ -15,8 +15,9 @@ internal sealed class PublisherTracker
             using var json = JsonDocument.Parse(diagnostic);
             if (!json.RootElement.TryGetProperty("message", out var value)) return;
             string text = value.GetString() ?? "";
+            if (!text.StartsWith("[RTMP] [conn ", StringComparison.Ordinal)) return;
             int end = text.IndexOf(']', "[RTMP] [conn ".Length);
-            if (!text.StartsWith("[RTMP] [conn ", StringComparison.Ordinal) || end < 0) return;
+            if (end < 0) return;
             string connection = text[..(end + 1)];
             if (text.Contains("is publishing to path 'live/stream'", StringComparison.Ordinal))
                 Volatile.Write(ref _publisher, connection);

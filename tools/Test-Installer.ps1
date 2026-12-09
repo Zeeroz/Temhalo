@@ -1,3 +1,4 @@
+﻿#Requires -Version 7.0
 [CmdletBinding()]
 param([string]$ArchivePath, [switch]$KeepInstalledForUi)
 Set-StrictMode -Version Latest

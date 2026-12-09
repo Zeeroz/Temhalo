@@ -9,6 +9,7 @@ namespace Temhalo.Presentation;
 public partial class DashboardViewModel : ObservableObject
 {
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
+    private static readonly string[] PresetProperties = [nameof(Preset0), nameof(Preset15), nameof(Preset30), nameof(Preset60), nameof(PresetCustom)];
     private readonly Action<int> _request;
     private double _numberDraft, _sliderDraft;
     private int _target;
@@ -25,7 +26,7 @@ public partial class DashboardViewModel : ObservableObject
             if (!SetProperty(ref _numberDraft, value)) return;
             DraftError = !double.IsFinite(value) || value < 0 || value > 300 || value != Math.Truncate(value)
                 ? "Saisissez un nombre entier de 0 à 300 secondes." : "";
-            if (DraftError.Length == 0 && SetProperty(ref _sliderDraft, value, nameof(SliderDraft))) { }
+            if (DraftError.Length == 0) SetProperty(ref _sliderDraft, value, nameof(SliderDraft));
             ApplyCommand.NotifyCanExecuteChanged();
         }
     }
@@ -47,7 +48,7 @@ public partial class DashboardViewModel : ObservableObject
     [ObservableProperty] private string _inputRate = "—";
     [ObservableProperty] private string _outputRate = "—";
     [ObservableProperty] private string _liveDuration = "00:00:00";
-    [ObservableProperty] private string _bufferText = "0 / 512 Mio";
+    [ObservableProperty] private string _bufferText = "0 / 512 MiB";
     [ObservableProperty] private double _bufferPercent;
     [ObservableProperty] private string _bufferHint = "Le buffer se remplit avec le flux OBS.";
     [ObservableProperty] private string _historyText = "Relecture · en attente du flux OBS";
@@ -93,15 +94,15 @@ public partial class DashboardViewModel : ObservableObject
         Preset0 = _target == 0; Preset15 = _target == 15; Preset30 = _target == 30; Preset60 = _target == 60;
         PresetCustom = _target is not (0 or 15 or 30 or 60);
         // A repeated preset may have toggled a native button before the same target was requested.
-        foreach (string property in new[] { nameof(Preset0), nameof(Preset15), nameof(Preset30), nameof(Preset60), nameof(PresetCustom) })
+        foreach (string property in PresetProperties)
             OnPropertyChanged(property);
     }
 
     public void Refresh(FixedDelaySnapshot? delay, bool running, bool stopping, bool ingestConnected,
         bool outputReady, bool network, string state, int attempt, long outputBytes, double elapsedSeconds,
-        TimeSpan liveDuration)
+        TimeSpan liveDuration, bool starting = false)
     {
-        CanEdit = !stopping;
+        CanEdit = !stopping && !starting;
         SessionText = stopping ? "Vidange en cours" : running ? "Relais actif" : "Relais arrêté";
         IngestText = ingestConnected && running ? "Connecté" : "Déconnecté";
         OutputText = !running ? "Arrêtée" : state == "RetryingOutput" ? "Reconnexion en cours" : outputReady ? (network ? "Émission confirmée" : "Écriture active") :
@@ -145,11 +146,17 @@ public partial class DashboardViewModel : ObservableObject
         HistoryText = !running ? "Relecture · historique actif pendant le relais" :
             $"Relecture · {FormatDelay(delay.HistoryAvailableMilliseconds)} d’historique disponible";
         BufferPercent = delay.MaximumBufferBytes == 0 ? 0 : 100.0 * delay.BufferBytes / delay.MaximumBufferBytes;
-        BufferText = $"{delay.BufferBytes / 1048576.0:0.#} / {delay.MaximumBufferBytes / 1048576} MiB";
+        BufferText = string.Format(French, "{0:0.#} / {1} MiB", delay.BufferBytes / 1048576.0, delay.MaximumBufferBytes / 1048576);
         BufferHint = delay.BufferWarning ? "Buffer proche de la limite mémoire" : state == "RetryingOutput"
             ? "Entrée maintenue tant que la limite RAM le permet." : delay.InputCompleted && delay.BufferedTags > 0
             ? "OBS déconnecté. Le buffer continue de se vider." : "Mémoire du buffer et de l’historique de relecture";
     }
 
-    private static string FormatDelay(long milliseconds) => TimeSpan.FromMilliseconds(milliseconds).ToString(@"mm\:ss", CultureInfo.InvariantCulture);
+    private static string FormatDelay(long milliseconds)
+    {
+        var span = TimeSpan.FromMilliseconds(Math.Max(0, milliseconds));
+        return span.TotalHours >= 1
+            ? $"{(long)span.TotalHours:00}:{span.Minutes:00}:{span.Seconds:00}"
+            : span.ToString(@"mm\:ss", CultureInfo.InvariantCulture);
+    }
 }

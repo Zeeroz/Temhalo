@@ -52,6 +52,15 @@ public sealed class DeploymentTests
         File.WriteAllText(Path.Combine(Path.GetDirectoryName(first.Ffmpeg)!, "codec.dll"), "tampered");
         await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Provisioner.EnsureAsync());
     }
+
+    [Fact]
+    public async Task PlantedExtraDllInNativeCacheIsRejected()
+    {
+        using var fixture = new Fixture();
+        var tools = await fixture.Provisioner.EnsureAsync();
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(tools.Ffmpeg)!, "version.dll"), "planted");
+        await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Provisioner.EnsureAsync());
+    }
     [Fact]
     public async Task WrongArchiveHashNeverPublishesExecutableAndCleansPartialFile()
     {

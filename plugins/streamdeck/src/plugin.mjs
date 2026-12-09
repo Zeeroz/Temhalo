@@ -11,6 +11,7 @@ const visible = new Map();
 const settingsWrites = new Map();
 let inspectorSignature = '';
 let relayNextPress = 0;
+let protectNextPress = 0;
 
 async function inspector(extra = {}, force = false) {
   const payload = { type: 'status', configured: client.configured, status: client.status, message: client.message, ...extra };
@@ -78,8 +79,16 @@ class TemhaloAction extends SingletonAction {
     try { await this.execute(ev, commandFor('dial', ev.payload.settings, ev.payload.ticks)); }
     catch { await ev.action.showAlert().catch(() => {}); }
   }
-  async onDialDown(ev) { await this.execute(ev, { action: 'protect' }); }
-  async onTouchTap(ev) { if (!ev.payload.hold) await this.execute(ev, { action: 'protect' }); }
+  async onDialDown(ev) {
+    if (performance.now() < protectNextPress) return;
+    protectNextPress = performance.now() + 300;
+    await this.execute(ev, { action: 'protect' });
+  }
+  async onTouchTap(ev) {
+    if (ev.payload.hold || performance.now() < protectNextPress) return;
+    protectNextPress = performance.now() + 300;
+    await this.execute(ev, { action: 'protect' });
+  }
   async onPropertyInspectorDidAppear() { await inspector({}, true); }
   async onSendToPlugin(ev) {
     const payload = ev.payload;

@@ -38,4 +38,46 @@ public sealed class SpscFlvRingTests
         }
         Assert.Equal(0, budget.UsedBytes);
     }
+
+    [Fact]
+    public async Task WaitForMemoryRequestDoesNotSpinOnIncomingWritesAndWakesOnMemorySignal()
+    {
+        var budget = new FlvMemoryBudget(1024 * 1024);
+        using var ring = new SpscFlvRing(16, budget);
+        bool requested = false;
+        Task waiting = ring.WaitForMemoryRequestAsync(() => requested, CancellationToken.None);
+        Assert.False(waiting.IsCompleted);
+
+        byte[] wire = FlvTestData.File((FlvTagType.Script, 0u, new byte[] { 1 }));
+        using var input = new MemoryStream(wire);
+        var reader = new FlvTagReader(input, budget, new MonotonicMediaClock());
+        await reader.ReadHeaderAsync(CancellationToken.None);
+        var tag = await reader.ReadTagAsync(CancellationToken.None);
+        Assert.NotNull(tag);
+        Assert.True(ring.TryWrite(tag));
+        Assert.False(waiting.IsCompleted);
+
+        requested = true;
+        ring.SignalChange();
+        await waiting.WaitAsync(TimeSpan.FromSeconds(1));
+        using var read = ring.TryRead();
+        Assert.NotNull(read);
+    }
+
+    [Fact]
+    public async Task DoubleDisposeOnFlvTagReleasesBudgetOnlyOnce()
+    {
+        var budget = new FlvMemoryBudget(1024 * 1024);
+        byte[] wire = FlvTestData.File((FlvTagType.Script, 0u, new byte[] { 1, 2, 3 }));
+        using var input = new MemoryStream(wire);
+        var reader = new FlvTagReader(input, budget, new MonotonicMediaClock());
+        await reader.ReadHeaderAsync(CancellationToken.None);
+        var tag = await reader.ReadTagAsync(CancellationToken.None);
+        Assert.NotNull(tag);
+        Assert.True(budget.UsedBytes > 0);
+        tag.Dispose();
+        tag.Dispose();
+        Assert.Equal(0, budget.UsedBytes);
+        Assert.Throws<ObjectDisposedException>(() => tag.Retain());
+    }
 }

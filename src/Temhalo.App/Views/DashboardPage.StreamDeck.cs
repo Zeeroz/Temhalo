@@ -33,18 +33,22 @@ public sealed partial class DashboardPage
         using var canceled = token.Register(() => completion.TrySetCanceled(token));
         if (!DispatcherQueue.TryEnqueue(() =>
         {
-            if (token.IsCancellationRequested) return;
-            if (_closed || _shuttingDown || _settingsBusy || _starting || _relayStopping || _session.Stopping)
-            { completion.TrySetResult(new(false, Vm.TargetSeconds, "Commande indisponible pendant cette opération.")); return; }
-            switch (command.Action)
+            try
             {
-                case "set": Vm.RequestTarget(command.Seconds!.Value); break;
-                case "adjust": Vm.AdjustTarget(command.Seconds!.Value); break;
-                case "protect": Vm.RequestTarget(300); break;
-                default: completion.TrySetResult(new(false, Vm.TargetSeconds, "Commande inconnue.")); return;
+                if (token.IsCancellationRequested) return;
+                if (_closed || _shuttingDown || _settingsBusy || _starting || _relayStopping || _session.Stopping)
+                { completion.TrySetResult(new(false, Vm.TargetSeconds, "Commande indisponible pendant cette opération.")); return; }
+                switch (command.Action)
+                {
+                    case "set": Vm.RequestTarget(command.Seconds!.Value); break;
+                    case "adjust": Vm.AdjustTarget(command.Seconds!.Value); break;
+                    case "protect": Vm.RequestTarget(300); break;
+                    default: completion.TrySetResult(new(false, Vm.TargetSeconds, "Commande inconnue.")); return;
+                }
+                _session.RecordControlEvent($"Stream Deck : cible demandée {Vm.TargetSeconds} s."); Refresh();
+                completion.TrySetResult(new(true, Vm.TargetSeconds, $"Cible appliquée : {Vm.TargetSeconds} s."));
             }
-            _session.RecordControlEvent($"Stream Deck : cible demandée {Vm.TargetSeconds} s."); Refresh();
-            completion.TrySetResult(new(true, Vm.TargetSeconds, $"Cible appliquée : {Vm.TargetSeconds} s."));
+            catch (Exception) { completion.TrySetResult(new(false, 0, "Commande impossible dans l’état actuel.")); }
         })) return new(false, 0, "Interface indisponible.");
         return await completion.Task.ConfigureAwait(false);
     }
@@ -71,7 +75,7 @@ public sealed partial class DashboardPage
         bool available = !_closed && !_shuttingDown && !_settingsBusy && !_starting && !_relayStopping &&
             !_session.Stopping && !_dialogOpen && !_accountMaintenance && !_installingUpdate;
         return new(_starting ? "Starting" : _relayStopping || _session.Stopping ? "Stopping" :
-            _session.Running ? "Running" : "Stopped", available && !_session.Running, available && _session.Running);
+            _session.Running ? "Running" : "Stopped", available && !_session.Running && HasPreparedOutput(), available && _session.Running);
     }
 
     private async Task<DelayCommandResult> ApplyStreamDeckCommandAsync(DelayCommand command, CancellationToken token)
@@ -81,17 +85,21 @@ public sealed partial class DashboardPage
         using var canceled = token.Register(() => completion.TrySetCanceled(token));
         if (!DispatcherQueue.TryEnqueue(() =>
         {
-            if (token.IsCancellationRequested) return;
-            var state = ReadRelayControlState();
-            bool start = command.Action == "relay-start";
-            if (!(start ? state.CanStart : state.CanStop))
-            { completion.TrySetResult(new(false, Vm.TargetSeconds, "Relais occupé ou état déjà modifié.")); return; }
-            // Acknowledge acceptance immediately. Tool/OAuth preparation and shutdown can
-            // outlast the IPC deadline; their actual state is pushed independently.
-            _session.RecordControlEvent(start ? "Stream Deck : démarrage du relais demandé." : "Stream Deck : arrêt du relais demandé.");
-            _relayOperationTask = ChangeRelayRunningAsync(start);
-            completion.TrySetResult(new(true, Vm.TargetSeconds, start ? "Démarrage demandé." : "Arrêt demandé."));
-        })) return new(false, Vm.TargetSeconds, "Interface indisponible.");
+            try
+            {
+                if (token.IsCancellationRequested) return;
+                var state = ReadRelayControlState();
+                bool start = command.Action == "relay-start";
+                if (!(start ? state.CanStart : state.CanStop))
+                { completion.TrySetResult(new(false, Vm.TargetSeconds, "Relais occupé ou aucune plateforme active.")); return; }
+                // Acknowledge acceptance immediately. Tool/OAuth preparation and shutdown can
+                // outlast the IPC deadline; their actual state is pushed independently.
+                _session.RecordControlEvent(start ? "Stream Deck : démarrage du relais demandé." : "Stream Deck : arrêt du relais demandé.");
+                _relayOperationTask = ChangeRelayRunningAsync(start);
+                completion.TrySetResult(new(true, Vm.TargetSeconds, start ? "Démarrage demandé." : "Arrêt demandé."));
+            }
+            catch (Exception) { completion.TrySetResult(new(false, 0, "Commande relais impossible dans l’état actuel.")); }
+        })) return new(false, 0, "Interface indisponible.");
         return await completion.Task.ConfigureAwait(false);
     }
     private async Task InitializeStreamDeckAsync()

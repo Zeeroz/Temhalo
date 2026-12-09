@@ -309,4 +309,27 @@ public sealed class AccountConnectionTests
         }
         finally { await app.StopAsync(); await app.DisposeAsync(); }
     }
+
+    [Fact]
+    public async Task BrokerReturns502OnUpstream5xxAndRejectsControlCharsAndKeepsHealthOpen()
+    {
+        var app = BrokerApplication.Build([], new("test-kick", "server-secret-canary"),
+            new Handler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError))));
+        app.Urls.Add("http://127.0.0.1:0");
+        await app.StartAsync();
+        try
+        {
+            using var http = new HttpClient { BaseAddress = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single()) };
+            using var health = await http.GetAsync("/health");
+            Assert.Equal(HttpStatusCode.OK, health.StatusCode);
+            http.DefaultRequestHeaders.Add("X-Temhalo-Client", "desktop");
+            var badForm = new Dictionary<string, string> { ["client_id"] = "test-kick", ["grant_type"] = "refresh_token", ["refresh_token"] = "bad\ntoken" };
+            using var bad = await http.PostAsync("/oauth/token", new FormUrlEncodedContent(badForm));
+            Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+            var validForm = new Dictionary<string, string> { ["client_id"] = "test-kick", ["grant_type"] = "refresh_token", ["refresh_token"] = "valid-refresh" };
+            using var upstream = await http.PostAsync("/oauth/token", new FormUrlEncodedContent(validForm));
+            Assert.Equal(HttpStatusCode.BadGateway, upstream.StatusCode);
+        }
+        finally { await app.StopAsync(); await app.DisposeAsync(); }
+    }
 }

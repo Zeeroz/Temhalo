@@ -10,7 +10,8 @@ internal sealed class SpscFlvRing : IDisposable
     private readonly long _charge;
     private long _head, _tail;
     private int _completed;
-    private TaskCompletionSource _changed = NewSignal();
+    private TaskCompletionSource _dataAvailable = NewSignal();
+    private TaskCompletionSource _memoryWake = NewSignal();
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     public bool Completed => Volatile.Read(ref _completed) != 0;
     internal long HeadPosition => Volatile.Read(ref _head);
@@ -38,7 +39,7 @@ internal sealed class SpscFlvRing : IDisposable
         if (tail - Volatile.Read(ref _head) >= _slots.Length) return false;
         _slots[tail % _slots.Length] = tag;
         Volatile.Write(ref _tail, tail + 1);
-        Volatile.Read(ref _changed).TrySetResult();
+        Volatile.Read(ref _dataAvailable).TrySetResult();
         return true;
     }
 
@@ -53,17 +54,46 @@ internal sealed class SpscFlvRing : IDisposable
         return tag;
     }
 
-    public Task WaitForChangeAsync(CancellationToken token)
+    public Task WaitForChangeAsync(CancellationToken token) => WaitForDataAsync(token);
+
+    public Task WaitForDataAsync(CancellationToken token)
     {
-        var observed = Volatile.Read(ref _changed);
-        if (observed.Task.IsCompleted) Interlocked.CompareExchange(ref _changed, NewSignal(), observed);
+        var observed = Volatile.Read(ref _dataAvailable);
+        if (observed.Task.IsCompleted)
+        {
+            var next = NewSignal();
+            observed = Interlocked.CompareExchange(ref _dataAvailable, next, observed) == observed
+                ? next : Volatile.Read(ref _dataAvailable);
+        }
+        if (Count > 0 || Completed) return Task.CompletedTask;
+        return observed.Task.WaitAsync(token);
+    }
+
+    internal Task WaitForMemoryRequestAsync(Func<bool> hasPendingRequest, CancellationToken token)
+    {
+        var observed = Volatile.Read(ref _memoryWake);
+        if (observed.Task.IsCompleted)
+        {
+            var next = NewSignal();
+            observed = Interlocked.CompareExchange(ref _memoryWake, next, observed) == observed
+                ? next : Volatile.Read(ref _memoryWake);
+        }
+        if (hasPendingRequest()) return Task.CompletedTask;
         return observed.Task.WaitAsync(token);
     }
 
     public void Complete()
-    { Volatile.Write(ref _completed, 1); Volatile.Read(ref _changed).TrySetResult(); }
+    {
+        Volatile.Write(ref _completed, 1);
+        Volatile.Read(ref _dataAvailable).TrySetResult();
+        Volatile.Read(ref _memoryWake).TrySetResult();
+    }
 
-    internal void SignalChange() => Volatile.Read(ref _changed).TrySetResult();
+    internal void SignalChange()
+    {
+        Volatile.Read(ref _memoryWake).TrySetResult();
+        Volatile.Read(ref _dataAvailable).TrySetResult();
+    }
 
     // Only after producer AND consumer have completed.
     public void Dispose()

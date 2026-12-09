@@ -1,3 +1,4 @@
+﻿#Requires -Version 7.0
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$ArchivePath)
 Set-StrictMode -Version Latest
@@ -19,7 +20,7 @@ foreach ($entry in $manifest.Files) {
 }
 $actualFiles = @(Get-ChildItem -LiteralPath $package -Recurse -File)
 if ($actualFiles.Count -ne @($manifest.Files).Count + 1) { throw 'Fichiers supplémentaires non annoncés dans le package.' }
-foreach ($file in 'Temhalo.App.exe','coreclr.dll','hostfxr.dll','Microsoft.UI.Xaml.dll','Microsoft.AspNetCore.Server.Kestrel.Core.dll','temhalo.portable.json','Licenses\nuget-inventory.json','Assets\Brand\temhalo.ico','Assets\Brand\splash\temhalo-splash-dark.png','Temhalo.App.pri','App.xbf','MainWindow.xbf','Views\DashboardPage.xbf','Styles\Colors.xbf','Styles\Controls.xbf') {
+foreach ($file in 'Temhalo.App.exe','coreclr.dll','hostfxr.dll','Microsoft.UI.Xaml.dll','temhalo.portable.json','Licenses\nuget-inventory.json','Assets\Brand\temhalo.ico','Assets\Brand\splash\temhalo-splash-dark.png','Temhalo.App.pri','App.xbf','MainWindow.xbf','Views\DashboardPage.xbf','Styles\Colors.xbf','Styles\Controls.xbf') {
     if (-not (Test-Path -LiteralPath (Join-Path $package $file) -PathType Leaf)) { throw "Fichier essentiel absent : $file" }
 }
 if (@($actualFiles | Where-Object { $_.Extension -in '.dpapi','.log','.pfx','.p12','.cs' -or $_.Name -eq 'native-tools.resolved.json' }).Count) { throw 'Fichier privé/source inattendu dans le package.' }
@@ -46,7 +47,7 @@ if ([BitConverter]::ToUInt16($icon, 2) -ne 1) { throw 'ICO invalide.' }
 $sizes = @(); for ($i = 0; $i -lt [BitConverter]::ToUInt16($icon, 4); $i++) { $width = [int]$icon[6 + 16 * $i]; if ($width -eq 0) { $width = 256 }; $sizes += $width }
 foreach ($size in 16,32,48,256) { if ($sizes -notcontains $size) { throw "Taille ICO absente : $size" } }
 $runtime = Get-Content -LiteralPath (Join-Path $package 'Temhalo.App.runtimeconfig.json') -Raw | ConvertFrom-Json
-if (@($runtime.runtimeOptions.includedFrameworks).Count -ne 2) { throw 'Runtimes autonomes incomplets.' }
+if (@($runtime.runtimeOptions.includedFrameworks).Count -ne 1 -or $runtime.runtimeOptions.includedFrameworks[0].name -cne 'Microsoft.NETCore.App') { throw 'Runtime autonome .NET incomplet ou inattendu.' }
 $report = [PSCustomObject]@{ Status = 'passed'; Archive = $archive; ExtractedDirectory = $package; FilesVerified = @($manifest.Files).Count; IconSizes = $sizes; Runtime = $runtime.runtimeOptions.includedFrameworks; GuiStarted = $false }
 $report | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $destination 'package-test.json') -Encoding UTF8
 Write-Output $report

@@ -47,8 +47,11 @@ internal sealed class SupervisedFlvOutput(LocalRelayOptions options, WindowsProc
             return new BoundedPipeWriter(current.Input, options.OutputWriteTimeout,
                 () => current.StopAsync(false, TimeSpan.Zero));
         }
-        catch (System.ComponentModel.Win32Exception)
-        { throw new IOException("Le processus émetteur n'a pas pu démarrer."); }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            Interlocked.Increment(ref _failures);
+            throw new IOException("Le processus émetteur n'a pas pu démarrer.", ex);
+        }
     }
 
     public async ValueTask CloseAsync(bool failed, CancellationToken cancellationToken)
@@ -88,7 +91,8 @@ internal sealed class SupervisedFlvOutput(LocalRelayOptions options, WindowsProc
             try { await pending.WaitAsync(timeout, cancellationToken).ConfigureAwait(false); }
             catch (TimeoutException)
             {
-                await terminate().ConfigureAwait(false);
+                try { await terminate().ConfigureAwait(false); }
+                catch (TimeoutException) { }
                 try { await pending.ConfigureAwait(false); } catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { }
                 throw new IOException("L'émetteur ne consomme plus les données FLV ; reconnexion demandée.");
             }
@@ -98,7 +102,8 @@ internal sealed class SupervisedFlvOutput(LocalRelayOptions options, WindowsProc
         public override bool CanWrite => true;
         public override long Length => throw new NotSupportedException();
         public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-        public override void Flush() { }
+        public override void Flush() => inner.Flush();
+        public override Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
         public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();

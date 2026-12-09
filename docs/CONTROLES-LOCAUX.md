@@ -1,6 +1,6 @@
 # Contrôles locaux de Temhalo
 
-Ce guide décrit Temhalo `0.7.0-preview.4` et les sources actuelles. La connexion directe nécessite l'application et le plugin mis à jour ensemble ; `0.7.0-preview.3` utilise encore le lien du dock. L'overlay est retiré de l'application, des réglages et du serveur navigateur. Les anciens paramètres chiffrés restent lisibles, sans réinitialiser les comptes ou destinations.
+Ce guide décrit les contrôles locaux actuels de Temhalo (`0.7.0-preview.6` et ultérieures). La connexion directe nécessite l'application et le plugin mis à jour ensemble ; `0.7.0-preview.3` utilise encore l'ancien lien HTTP. L'overlay, le dock navigateur OBS et les raccourcis clavier globaux ont été retirés de l'application ; les anciens paramètres chiffrés restent lisibles sans réinitialiser les comptes ni les destinations.
 
 ## Stream Deck
 
@@ -10,17 +10,15 @@ Ce guide décrit Temhalo `0.7.0-preview.4` et les sources actuelles. La connexio
 4. Relais arrêté, vérifiez la cible dans Temhalo : 15 → 25 → 15 → 0. Fermez puis rouvrez Temhalo : les touches doivent retrouver l'application sans association manuelle et sans rejouer les pressions faites pendant l'arrêt.
 5. Avec une sortie locale VLC et un chrono dans OBS, vérifiez 0 → 15 → 0. L'augmentation accumule le délai ; la réduction reprend sur une image clé. La cible est distincte du délai effectivement mesuré.
 
-Le plugin ne démarre ni OBS ni le relais. Le retour à 0 demande le minimum local ; le lecteur et les plateformes conservent leur propre latence. Sous **Réglages → Confidentialité → Stream Deck**, l'état indique si un client est connecté. Les deux logiciels doivent tourner sous le même compte Windows ; évitez d'en lancer un en administrateur et l'autre normalement.
+La touche **Démarrer / arrêter le relais** démarre ou arrête le relais configuré dans Temhalo (OBS reste indépendant et doit être lancé séparément). Le retour à 0 demande le minimum local ; le lecteur et les plateformes conservent leur propre latence. Sous **Réglages → Stream Deck**, l'état indique si le plugin est connecté. Les deux logiciels doivent tourner sous le même compte Windows ; évitez d'en lancer un en administrateur et l'autre normalement.
 
 ## OBS et destinations
 
-Le trajet média reste inchangé : OBS → MediaMTX → FFmpeg lecteur → moteur de délai → un émetteur FFmpeg par destination. Dans Diffusion, ajoutez jusqu'à quatre plateformes, puis suivez la configuration OBS. Pour tester sans diffusion publique : [aperçu local dans VLC](APERÇU-LOCAL-VLC.md).
-
-Le dock navigateur OBS est un contrôle facultatif distinct du plugin. Il est désactivé par défaut et n'est pas nécessaire pour Stream Deck. Pour l'utiliser, activez-le dans **Réglages → Confidentialité → Dock OBS**, puis copiez son lien privé depuis Diffusion. Le listener reste limité à `127.0.0.1`. Les anciennes adresses `/overlay` retournent 404.
+Le trajet média reste inchangé : OBS → MediaMTX → FFmpeg lecteur → moteur de délai → un émetteur FFmpeg par destination. Dans **Diffusion**, ajoutez jusqu'à quatre plateformes, puis suivez la configuration OBS. Pour tester sans diffusion publique en développement : [aperçu local dans VLC](APERÇU-LOCAL-VLC.md).
 
 ## Transport et vérification technique
 
-Une connexion Windows *named pipe* bidirectionnelle est partagée par toutes les touches visibles. Son nom inclut le SID Windows et son accès est limité au compte courant avec `PipeOptions.CurrentUserOnly`. Aucun port HTTP, dock, clé de diffusion ou jeton OAuth n'est utilisé par le plugin. Les mesures sont poussées lorsqu'elles changent ; le rafraîchissement de la mesure suit celui de l'application, environ une seconde. Un heartbeat de cinq secondes détecte les connexions devenues silencieuses. Aucune comparaison de consommation CPU n'est revendiquée.
+Une connexion Windows *named pipe* bidirectionnelle est partagée par toutes les touches visibles. Son nom inclut le SID Windows ; la première instance utilise `PipeOptions.FirstPipeInstance` et une ACL stricte autorisant uniquement le compte Windows courant tout en refusant explicitement l'accès réseau (`NetworkSid`). Aucun port HTTP, dock, clé de diffusion ou jeton OAuth n'est utilisé par le plugin. Les mesures sont poussées lorsqu'elles changent ; le rafraîchissement de la mesure suit celui de l'application, environ une seconde. Un heartbeat de cinq secondes détecte les connexions devenues silencieuses. Aucune comparaison de consommation CPU n'est revendiquée.
 
 Les commandes sont séquentielles et expirent rapidement. Une réponse perdue entraîne l'abandon de la file ; une commande dont l'exécution est incertaine n'est jamais répétée automatiquement. L'absence d'état est affichée comme indisponible. Les sorties partagées avec le plugin ne contiennent que leurs indicateurs de disponibilité, sans noms, adresses ou clés.
 

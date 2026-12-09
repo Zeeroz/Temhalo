@@ -51,7 +51,7 @@ internal sealed class DelayTransitionPlanner
         bool seek = _target < current || (_target == 0 && _hasOutput && (previousTarget != 0 || _paused));
         if (seek)
         {
-            if (_paused) FinishPause(now);
+            if (_paused) AbortPause(now);
             _active = _target;
             _seeking = true;
             _cooldown = _captureResume = false;
@@ -91,6 +91,20 @@ internal sealed class DelayTransitionPlanner
         Publish();
     }
 
+    private void AbortPause(long now)
+    {
+        if (!_paused) return;
+        _lastPause = Math.Max(0, now - _pauseStart);
+        _maxPause = Math.Max(_maxPause, _lastPause);
+        _paused = false;
+    }
+
+    public void AbsorbRecoveryDelay(long recoveryDelayMilliseconds)
+    {
+        if (recoveryDelayMilliseconds <= 0) return;
+        _active += recoveryDelayMilliseconds;
+    }
+
     public void MarkMedia(long outputDts, long now)
     {
         _outputHigh = Math.Max(_outputHigh, outputDts);
@@ -111,7 +125,7 @@ internal sealed class DelayTransitionPlanner
     public void MarkEnded() { _ended = true; Publish(); }
     public void ReplayFrom(long availableDelay, long now)
     {
-        if (_paused) FinishPause(now);
+        if (_paused) AbortPause(now);
         _active = Math.Min(_target, availableDelay);
         _seeking = false; _replaying = true;
         _cooldown = _captureResume = false;
@@ -119,7 +133,7 @@ internal sealed class DelayTransitionPlanner
     }
     public void SeekToTarget(long now)
     {
-        if (_paused) FinishPause(now);
+        if (_paused) AbortPause(now);
         _active = _target;
         _seeking = true; _replaying = false;
         _cooldown = _captureResume = false;
@@ -127,7 +141,7 @@ internal sealed class DelayTransitionPlanner
     }
     private Published Build() => new(_version, _paused ? _pauseBase : _active, _target,
         _paused ? "IncreasingPause" : _replaying ? "ReplayingKeyframe" : _seeking ? "SeekingKeyframe" : _captureResume ? "ResumingKeyframe" : _ended && _target > _active ? "TargetUnreachedAtInputEnd" :
-        _target > _active ? (_cooldown || _captureResume ? "IncreasingPlayback" : "IncreasingAwaitingKeyframe") : "Stable",
+        _target > _active ? (_cooldown ? "IncreasingPlayback" : "IncreasingAwaitingKeyframe") : "Stable",
         _paused, _pauseStart, _pauseEnd, _steps, _seeks, _lastPause, _maxPause, _seeking, _hasOutput, _captureResume, _replays, _replaying);
     private void Publish() => Volatile.Write(ref _published, Build());
 }

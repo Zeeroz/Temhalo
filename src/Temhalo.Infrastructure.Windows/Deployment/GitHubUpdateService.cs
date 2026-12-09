@@ -66,7 +66,9 @@ public sealed class GitHubUpdateService(HttpClient http)
     public async Task<DownloadedUpdate> DownloadAsync(UpdateRelease release, string dataDirectory, IProgress<int>? progress, CancellationToken cancellationToken)
     {
         ValidateRelease(release);
-        string directory = Path.Combine(Path.GetFullPath(dataDirectory), "updates", Guid.NewGuid().ToString("N"));
+        string updatesRoot = Path.Combine(Path.GetFullPath(dataDirectory), "updates");
+        CleanupStaleDownloads(updatesRoot);
+        string directory = Path.Combine(updatesRoot, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         string partial = Path.Combine(directory, "installer.partial");
         string destination = Path.Combine(directory, release.FileName);
@@ -78,32 +80,73 @@ public sealed class GitHubUpdateService(HttpClient http)
             request.Headers.UserAgent.ParseAdd("Temhalo-Updater/1.0");
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
-            if (response.RequestMessage?.RequestUri?.Scheme != Uri.UriSchemeHttps ||
+            var finalUri = response.RequestMessage?.RequestUri;
+            if (finalUri is null || finalUri.Scheme != Uri.UriSchemeHttps || !IsAllowedDownloadHost(finalUri.Host) ||
                 response.Content.Headers.ContentLength is { } length && length != release.Bytes)
                 throw new InvalidDataException("Taille ou transport de la mise à jour invalide.");
             await using (var file = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, FileOptions.Asynchronous))
                 await CopyBoundedAsync(await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false), file, release.Bytes, progress, timeout.Token).ConfigureAwait(false);
-            await VerifyAsync(new(release, partial), timeout.Token).ConfigureAwait(false);
+            await VerifyFileAsync(release, partial, timeout.Token).ConfigureAwait(false);
             File.Move(partial, destination);
             progress?.Report(100);
             return new(release, destination);
         }
         catch
         {
-            // Only our exact temporary file is removed. Never recursively delete a data directory.
+            // Only our exact temporary file and its newly created empty GUID directory are removed.
             try { File.Delete(partial); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try { if (Directory.Exists(directory) && !Directory.EnumerateFileSystemEntries(directory).Any()) Directory.Delete(directory); }
+            catch (IOException) { } catch (UnauthorizedAccessException) { }
             throw;
         }
     }
 
-    public static async Task VerifyAsync(DownloadedUpdate update, CancellationToken cancellationToken)
+    public static Task VerifyAsync(DownloadedUpdate update, CancellationToken cancellationToken)
     {
         ValidateRelease(update.Release);
-        await using var file = new FileStream(update.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous);
-        if (file.Length != update.Release.Bytes) throw new InvalidDataException("La taille de l’installeur ne correspond pas à la version publiée.");
+        if (!string.Equals(Path.GetFileName(update.FilePath), update.Release.FileName, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Le nom du fichier de mise à jour ne correspond pas à la version attendue.");
+        return VerifyFileAsync(update.Release, update.FilePath, cancellationToken);
+    }
+
+    private static async Task VerifyFileAsync(UpdateRelease release, string filePath, CancellationToken cancellationToken)
+    {
+        await using var file = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous);
+        if (file.Length != release.Bytes) throw new InvalidDataException("La taille de l’installeur ne correspond pas à la version publiée.");
         byte[] hash = await SHA256.HashDataAsync(file, cancellationToken).ConfigureAwait(false);
-        if (!CryptographicOperations.FixedTimeEquals(hash, Convert.FromHexString(update.Release.Sha256)))
+        if (!CryptographicOperations.FixedTimeEquals(hash, Convert.FromHexString(release.Sha256)))
             throw new InvalidDataException("L’empreinte SHA-256 de l’installeur est incorrecte. Installation annulée.");
+    }
+
+    private static bool IsAllowedDownloadHost(string host) =>
+        host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
+        host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase);
+
+    private static void CleanupStaleDownloads(string updatesRoot)
+    {
+        if (!Directory.Exists(updatesRoot)) return;
+        try
+        {
+            foreach (string child in Directory.EnumerateDirectories(updatesRoot))
+            {
+                string name = Path.GetFileName(child);
+                if (name.Length != 32 || !name.AsSpan().ContainsOnlyHex()) continue;
+                try
+                {
+                    foreach (string file in Directory.EnumerateFiles(child))
+                    {
+                        string fileName = Path.GetFileName(file);
+                        if (fileName == "installer.partial" || (fileName.StartsWith("Temhalo-", StringComparison.Ordinal) && fileName.EndsWith("-Setup-x64.exe", StringComparison.Ordinal)))
+                            File.Delete(file);
+                    }
+                    if (!Directory.EnumerateFileSystemEntries(child).Any()) Directory.Delete(child);
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private static void ValidateRelease(UpdateRelease release)
