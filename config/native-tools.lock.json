@@ -1,0 +1,38 @@
+{
+  "SchemaVersion": 2,
+  "Architecture": "win-x64",
+  "Comment": "Urls are tried in order; the SHA-256 identifies the archive. The first URL is Temhalo's permanent mirror (release tag native-tools), filled by tools/Publish-NativeMirror.ps1 before every release.",
+  "Tools": [
+    {
+      "Name": "MediaMTX",
+      "Version": "1.21.2",
+      "ArchiveName": "mediamtx_v1.21.2_windows_amd64.zip",
+      "Urls": [
+        "https://github.com/Zeeroz/Temhalo/releases/download/native-tools/mediamtx_v1.21.2_windows_amd64.zip",
+        "https://github.com/bluenviron/mediamtx/releases/download/v1.21.2/mediamtx_v1.21.2_windows_amd64.zip"
+      ],
+      "Sha256": "a84224f5a490855684e62ba6fb71e80ea2a5e16aed61883bb58380290e93e467",
+      "ArchiveRoot": "",
+      "DirectoryName": "mediamtx",
+      "Executable": "mediamtx.exe",
+      "LicenseSource": "https://github.com/bluenviron/mediamtx/blob/v1.21.2/LICENSE",
+      "Source": "https://github.com/bluenviron/mediamtx/tree/v1.21.2"
+    },
+    {
+      "Name": "FFmpeg",
+      "Version": "n8.1.4-42-g989534991c",
+      "ArchiveName": "ffmpeg-n8.1.4-42-g989534991c-win64-lgpl-shared-8.1.zip",
+      "Urls": [
+        "https://github.com/Zeeroz/Temhalo/releases/download/native-tools/ffmpeg-n8.1.4-42-g989534991c-win64-lgpl-shared-8.1.zip",
+        "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-17-12-44/ffmpeg-n8.1.4-42-g989534991c-win64-lgpl-shared-8.1.zip"
+      ],
+      "Sha256": "330d6bb675635c53b0299469906856aa063ee1fc353b285898003f571ee6d2db",
+      "ArchiveRoot": "ffmpeg-n8.1.4-42-g989534991c-win64-lgpl-shared-8.1",
+      "DirectoryName": "ffmpeg",
+      "Executable": "bin/ffmpeg.exe",
+      "LicenseSource": "https://ffmpeg.org/legal.html",
+      "Source": "https://github.com/FFmpeg/FFmpeg/tree/989534991c",
+      "BuildRecipes": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/autobuild-2026-12-17-12-44"
+    }
+  ]
+}

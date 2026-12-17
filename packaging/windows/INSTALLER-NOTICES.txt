@@ -1,0 +1,12 @@
+Installeur Temhalo — Windows x64
+
+Produit avec Inno Setup 6.7+, sans modification du moteur Inno Setup.
+Licence Inno Setup : Licenses/InnoSetup-LICENSE.txt.
+Site officiel Inno Setup : https://jrsoftware.org/isinfo.php
+Sources de l'installeur Temhalo : packaging/windows/ et tools/Build-Installer.ps1
+dans le dépôt public https://github.com/Zeeroz/Temhalo.
+
+Cette installation est propre au compte Windows courant. Aucun service,
+pilote, tâche planifiée ou règle de pare-feu n'est créé.
+Les licences des composants de l'application sont conservées séparément dans
+THIRD-PARTY-NOTICES.md, Licenses/ et Assets/Fonts/Licenses/.
