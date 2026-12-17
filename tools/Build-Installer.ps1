@@ -19,17 +19,34 @@ function Get-RelativeFilePath([string]$BaseDirectory, [string]$FullPath) {
 }
 
 function Find-InnoSetupCompiler {
-    $candidates = @(
-        (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
-        "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-        "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
-        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
-    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) }
-    $compiler = $candidates | Select-Object -First 1
-    if (-not $compiler) {
-        throw 'Inno Setup 6.7+ introuvable (installez-le via : winget install JRSoftware.InnoSetup ou choco upgrade innosetup).'
+    $candidates = [Collections.Generic.List[string]]::new()
+    foreach ($dir in @(
+        "${env:ProgramFiles(x86)}\Inno Setup 6",
+        "$env:ProgramFiles\Inno Setup 6",
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6"
+    )) {
+        if ($dir) { $candidates.Add((Join-Path $dir 'ISCC.exe')) }
     }
-    return $compiler
+    foreach ($regPath in @(
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1',
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1',
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1'
+    )) {
+        $loc = (Get-ItemProperty -LiteralPath $regPath -Name InstallLocation -ErrorAction SilentlyContinue).InstallLocation
+        if ($loc) { $candidates.Add((Join-Path $loc 'ISCC.exe')) }
+    }
+    $fromPath = Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue
+    if ($fromPath) { $candidates.Add($fromPath) }
+
+    foreach ($candidate in $candidates) {
+        if (-not $candidate -or -not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+        # Skip package-manager shims (e.g. Chocolatey bin\ISCC.exe) that do not sit in the Inno Setup install directory.
+        $dir = [IO.Path]::GetDirectoryName($candidate)
+        if (Test-Path -LiteralPath (Join-Path $dir 'license.txt') -PathType Leaf) {
+            return $candidate
+        }
+    }
+    throw 'Inno Setup 6.7+ introuvable (installez-le via : winget install JRSoftware.InnoSetup ou choco upgrade innosetup).'
 }
 
 function Get-InnoSetupVersion([string]$InnoDirectory) {
