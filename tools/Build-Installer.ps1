@@ -23,20 +23,28 @@ function Find-InnoSetupCompiler {
     foreach ($dir in @(
         "${env:ProgramFiles(x86)}\Inno Setup 6",
         "$env:ProgramFiles\Inno Setup 6",
-        "$env:LOCALAPPDATA\Programs\Inno Setup 6"
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6",
+        "$env:ProgramFiles\Inno Setup 7",
+        "${env:ProgramFiles(x86)}\Inno Setup 7",
+        "$env:LOCALAPPDATA\Programs\Inno Setup 7"
     )) {
         if ($dir) { $candidates.Add((Join-Path $dir 'ISCC.exe')) }
     }
     foreach ($regPath in @(
         'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1',
         'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1',
-        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1'
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1',
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 7_is1',
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 7_is1'
     )) {
-        $loc = (Get-ItemProperty -LiteralPath $regPath -Name InstallLocation -ErrorAction SilentlyContinue).InstallLocation
-        if ($loc) { $candidates.Add((Join-Path $loc 'ISCC.exe')) }
+        if (-not (Test-Path -LiteralPath $regPath)) { continue }
+        $item = Get-ItemProperty -LiteralPath $regPath -Name InstallLocation -ErrorAction SilentlyContinue
+        if ($item -and $item.PSObject.Properties['InstallLocation'] -and $item.InstallLocation) {
+            $candidates.Add((Join-Path ([string]$item.InstallLocation) 'ISCC.exe'))
+        }
     }
-    $fromPath = Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue
-    if ($fromPath) { $candidates.Add($fromPath) }
+    $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source) { $candidates.Add($cmd.Source) }
 
     foreach ($candidate in $candidates) {
         if (-not $candidate -or -not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
@@ -52,7 +60,7 @@ function Find-InnoSetupCompiler {
 function Get-InnoSetupVersion([string]$InnoDirectory) {
     $whatsNew = Join-Path $InnoDirectory 'whatsnew.htm'
     if (Test-Path -LiteralPath $whatsNew -PathType Leaf) {
-        $match = [regex]::Match((Get-Content -LiteralPath $whatsNew -Raw), '<a\s+name="(6\.\d+\.\d+)"')
+        $match = [regex]::Match((Get-Content -LiteralPath $whatsNew -Raw), '<a\s+name="(\d+\.\d+\.\d+)"')
         if ($match.Success) { return [version]$match.Groups[1].Value }
     }
     return $null
